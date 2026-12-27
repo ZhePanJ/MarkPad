@@ -10,7 +10,6 @@
 #include "core/markdown.h"
 
 class wxSplitterWindow;
-class wxStaticText;
 class wxStyledTextCtrl;
 class wxStyledTextEvent;
 class wxTimerEvent;
@@ -18,6 +17,11 @@ class wxWebView;
 class wxWebViewEvent;
 
 namespace markpad {
+
+namespace ui {
+class PaintPanel;
+class SegmentedControl;
+}
 
 enum class ReaderMode { Source, Preview, Split };
 
@@ -36,6 +40,7 @@ public:
     void SetMode(ReaderMode mode);
     ReaderMode GetMode() const;
     void ScrollToHeading(const std::string& id); // Source 模式下先切到预览并重渲染
+    void SetWorkspaceRoot(const std::string& root); // 用于文档栏显示相对路径
 
     // 由 app-shell 在构造后一次性接线
     std::function<void(const std::string& path)> onDocumentOpened; // 关闭时 path 为空串
@@ -56,6 +61,8 @@ private:
     void SetPreviewHtml(const std::string& bodyHtml);
     void RenderPreviewAndOutline(bool updatePreview);
     void UpdateDirty(bool dirty);
+    void RefreshDocBar();
+    std::string DisplayPath() const;
     void UpdateActiveHeading(const std::string& id);
     void RequestPendingScroll();
     void RequestActiveHeadingPoll();
@@ -70,12 +77,15 @@ private:
     wxSplitterWindow* m_splitter = nullptr;
     wxStyledTextCtrl* m_editor = nullptr;
     wxWebView* m_webView = nullptr;
-    wxStaticText* m_emptyLabel = nullptr;
+    ui::PaintPanel* m_docBar = nullptr;
+    ui::PaintPanel* m_emptyView = nullptr;
+    ui::SegmentedControl* m_modeControl = nullptr;
     wxTimer m_renderTimer;
     wxTimer m_pollTimer;
 
     ReaderMode m_mode = ReaderMode::Preview;
     std::string m_currentPath;
+    std::string m_workspaceRoot;
     std::string m_lineEnding = "\n";
     std::string m_activeHeadingId;
     std::string m_pendingScrollId;
@@ -84,6 +94,7 @@ private:
     bool m_previewDirty = false;
     bool m_messageChannelAvailable = false;
     bool m_activeQueryInFlight = false;
+    bool m_scriptBusy = false;
 };
 
 }  // namespace markpad

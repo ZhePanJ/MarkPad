@@ -7,16 +7,21 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <algorithm>
 
 #include <wx/msgdlg.h>
 #include <wx/sizer.h>
 #include <wx/splitter.h>
-#include <wx/stattext.h>
 #include <wx/stc/stc.h>
 #include <wx/utils.h>
 #include <wx/webview.h>
 
 #include "reader/preview_document.h"
+#include "ui/controls.h"
+#include "ui/icons.h"
+#include "ui/paint_panel.h"
+#include "ui/styled_splitter.h"
+#include "ui/theme.h"
 
 namespace markpad {
 namespace {
@@ -157,6 +162,20 @@ std::string BaseName(const std::string& path)
     return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
+std::string ReplacePathSeparators(std::string text)
+{
+    std::string out;
+    out.reserve(text.size() + 8);
+    for (char c : text) {
+        if (c == '/' || c == '\\') {
+            out += " / ";
+        } else {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
 std::string EscapeJsString(std::string_view text)
 {
     std::string out;
@@ -188,10 +207,71 @@ ReaderPanel::ReaderPanel(wxWindow* parent)
       m_renderTimer(this, kRenderTimerId),
       m_pollTimer(this, kPollTimerId)
 {
+    SetBackgroundColour(ui::Window);
     auto* rootSizer = new wxBoxSizer(wxVERTICAL);
 
-    m_splitter = new wxSplitterWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-                                      wxSP_LIVE_UPDATE | wxSP_3DSASH | wxBORDER_NONE);
+    m_docBar = new ui::PaintPanel(this, 52, ui::Window);
+    m_docBar->SetPaintFunction([this](wxGCDC& dc, wxGraphicsContext& gc, const wxSize& size) {
+        dc.SetPen(wxPen(ui::BorderSoft, 1));
+        dc.DrawLine(0, size.y - 1, size.x, size.y - 1);
+
+        const double iconX = 18.0;
+        const double iconY = (size.y - 28.0) / 2.0;
+        ui::FillRounded(gc, iconX, iconY, 28.0, 28.0, 8.0, ui::AccentSoft);
+        ui::DrawIcon(gc, ui::Icon::File, iconX + 7.0, iconY + 7.0, 14.0, ui::Accent, 1.6);
+
+        const bool hasDoc = !m_currentPath.empty();
+        const wxString title = hasDoc ? wxString::FromUTF8(BaseName(m_currentPath))
+                                      : wxString::FromUTF8("未打开文档");
+        const wxString pathText = hasDoc
+            ? wxString::FromUTF8(DisplayPath())
+            : wxString::FromUTF8("从左侧目录选择一个 Markdown 文件");
+
+        const double controlWidth = m_modeControl ? m_modeControl->GetBestSize().x : 0.0;
+        const double rightEdge = size.x - 18.0 - controlWidth - 14.0;
+        double contentRight = rightEdge;
+
+        if (hasDoc) {
+            const wxFont chipFont = ui::UiFont(10.5, wxFONTWEIGHT_MEDIUM);
+            const wxString chipText =
+                m_dirty ? wxString::FromUTF8("未保存") : wxString::FromUTF8("已保存");
+            const double chipWidth =
+                ui::TextWidth(dc, chipText, chipFont) + 26.0;
+            const double chipX = rightEdge - chipWidth;
+            const wxColour chipBg = m_dirty ? ui::WarningSoft : ui::SuccessSoft;
+            const wxColour chipFg = m_dirty ? ui::Warning : ui::Success;
+            ui::FillRounded(gc, chipX, size.y / 2.0 - 10.5, chipWidth, 21.0, 10.5, chipBg);
+            ui::FillRounded(gc, chipX + 9.0, size.y / 2.0 - 2.0, 4.0, 4.0, 2.0, chipFg);
+            ui::DrawText(dc, chipText, chipX + 17.0, size.y / 2.0 - 10.5, chipWidth - 22.0, 21.0,
+                         chipFont, chipFg, wxALIGN_LEFT, true);
+            contentRight = chipX - 12.0;
+        }
+
+        const double textX = 56.0;
+        const double textWidth = std::max(0.0, contentRight - textX - 6.0);
+        ui::DrawText(dc, title, textX, 9.0, textWidth, 20.0,
+                     ui::UiFont(13.5, wxFONTWEIGHT_SEMIBOLD),
+                     hasDoc ? ui::Text : ui::TextMuted, wxALIGN_LEFT, true);
+        ui::DrawText(dc, pathText, textX, 28.0, textWidth, 17.0, ui::UiFont(11.0),
+                     ui::TextMuted, wxALIGN_LEFT, true);
+    });
+
+    const int mode = static_cast<int>(m_mode);
+    m_modeControl = new ui::SegmentedControl(
+        m_docBar,
+        { { static_cast<int>(ReaderMode::Source), ui::Icon::Code, wxString::FromUTF8("源码") },
+          { static_cast<int>(ReaderMode::Preview), ui::Icon::Eye, wxString::FromUTF8("预览") },
+          { static_cast<int>(ReaderMode::Split), ui::Icon::Columns, wxString::FromUTF8("分栏") } },
+        mode);
+    m_modeControl->onSelect = [this](int id) {
+        SetMode(static_cast<ReaderMode>(id));
+    };
+    auto* docBarSizer = new wxBoxSizer(wxHORIZONTAL);
+    docBarSizer->AddStretchSpacer(1);
+    docBarSizer->Add(m_modeControl, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 18);
+    m_docBar->SetSizer(docBarSizer);
+
+    m_splitter = new ui::StyledSplitter(this, wxSP_LIVE_UPDATE);
     m_splitter->SetSashGravity(0.5);
     m_splitter->SetMinimumPaneSize(80);
 
@@ -211,21 +291,29 @@ ReaderPanel::ReaderPanel(wxWindow* parent)
         m_webView->Bind(wxEVT_WEBVIEW_SCRIPT_RESULT, &ReaderPanel::OnScriptResult, this);
     }
 
-    m_emptyLabel = new wxStaticText(
-        this, wxID_ANY,
-        wxString::FromUTF8("尚未打开文档\n从左侧目录选择文件，或通过「文件 → 打开文件夹」开始"),
-        wxDefaultPosition, wxDefaultSize, wxALIGN_CENTRE_HORIZONTAL);
-    wxFont emptyFont = m_emptyLabel->GetFont();
-    emptyFont.SetPointSize(emptyFont.GetPointSize() + 2);
-    m_emptyLabel->SetFont(emptyFont);
-    m_emptyLabel->SetForegroundColour(wxColour(0x6E, 0x77, 0x81));
+    m_emptyView = new ui::PaintPanel(this, ui::Window);
+    m_emptyView->SetPaintFunction([](wxGCDC& dc, wxGraphicsContext& gc, const wxSize& size) {
+        const double cx = size.x / 2.0;
+        const double cy = size.y / 2.0 - 10.0;
+        ui::FillRounded(gc, cx - 27.0, cy - 72.0, 54.0, 54.0, 14.0, ui::SurfaceSubtle,
+                        &ui::Border);
+        ui::DrawIcon(gc, ui::Icon::File, cx - 11.0, cy - 56.0, 22.0, ui::TextMuted, 1.6);
+        ui::DrawText(dc, wxString::FromUTF8("尚未打开文档"), cx - 220.0, cy - 4.0, 440.0, 24.0,
+                     ui::UiFont(15.0, wxFONTWEIGHT_SEMIBOLD), ui::Text,
+                     wxALIGN_CENTRE_HORIZONTAL);
+        ui::DrawText(dc,
+                     wxString::FromUTF8("从左侧目录选择文件，或通过「文件 → 打开文件夹」开始"),
+                     cx - 280.0, cy + 26.0, 560.0, 20.0, ui::UiFont(12.0),
+                     ui::TextSecondary, wxALIGN_CENTRE_HORIZONTAL, true);
+    });
 
-    rootSizer->Add(m_emptyLabel, 1, wxALIGN_CENTER | wxALL, 24);
+    rootSizer->Add(m_docBar, 0, wxEXPAND, 0);
+    rootSizer->Add(m_emptyView, 1, wxEXPAND, 0);
     rootSizer->Add(m_splitter, 1, wxEXPAND, 0);
     SetSizer(rootSizer);
 
     m_splitter->Hide();
-    m_emptyLabel->Show();
+    m_emptyView->Show();
     Layout();
 
     Bind(wxEVT_STC_MODIFIED, &ReaderPanel::OnEditorModified, this);
@@ -237,6 +325,10 @@ ReaderPanel::~ReaderPanel()
 {
     m_renderTimer.Stop();
     m_pollTimer.Stop();
+    if (m_webView) {
+        m_webView->Stop();
+        m_webView->RemoveScriptMessageHandler("wx");
+    }
 }
 
 void ReaderPanel::ConfigureEditor()
@@ -247,47 +339,56 @@ void ReaderPanel::ConfigureEditor()
     m_editor->SetTabWidth(4);
     m_editor->SetUseTabs(false);
 
-    const wxFont font(wxFontInfo(13).Family(wxFONTFAMILY_TELETYPE));
-    m_editor->StyleSetFont(wxSTC_STYLE_DEFAULT, font);
+    const wxColour editorBg(0xFC, 0xFD, 0xFF);
+    m_editor->SetBackgroundColour(editorBg);
+    m_editor->StyleSetBackground(wxSTC_STYLE_DEFAULT, editorBg);
+    m_editor->StyleSetForeground(wxSTC_STYLE_DEFAULT, wxColour(0x39, 0x46, 0x5A));
+    m_editor->StyleSetFont(wxSTC_STYLE_DEFAULT, ui::MonoFont(13.0));
     m_editor->StyleClearAll();
-    m_editor->StyleSetForeground(wxSTC_STYLE_DEFAULT, wxColour(0x24, 0x29, 0x2F));
 
     m_editor->SetLexer(wxSTC_LEX_MARKDOWN);
     m_editor->StyleClearAll();
-    m_editor->StyleSetFont(wxSTC_STYLE_DEFAULT, font);
-    m_editor->StyleSetForeground(wxSTC_STYLE_DEFAULT, wxColour(0x24, 0x29, 0x2F));
+    m_editor->StyleSetBackground(wxSTC_STYLE_DEFAULT, editorBg);
+    m_editor->StyleSetForeground(wxSTC_STYLE_DEFAULT, wxColour(0x39, 0x46, 0x5A));
+    m_editor->StyleSetFont(wxSTC_STYLE_DEFAULT, ui::MonoFont(13.0));
 
-    const wxColour headingColour(0x1F, 0x3A, 0x5F);
-    m_editor->StyleSetBold(wxSTC_MARKDOWN_HEADER1, true);
-    m_editor->StyleSetForeground(wxSTC_MARKDOWN_HEADER1, headingColour);
-    m_editor->StyleSetBold(wxSTC_MARKDOWN_HEADER2, true);
-    m_editor->StyleSetForeground(wxSTC_MARKDOWN_HEADER2, headingColour);
-    m_editor->StyleSetBold(wxSTC_MARKDOWN_HEADER3, true);
-    m_editor->StyleSetForeground(wxSTC_MARKDOWN_HEADER3, headingColour);
-    m_editor->StyleSetBold(wxSTC_MARKDOWN_HEADER4, true);
-    m_editor->StyleSetForeground(wxSTC_MARKDOWN_HEADER4, headingColour);
-    m_editor->StyleSetBold(wxSTC_MARKDOWN_HEADER5, true);
-    m_editor->StyleSetForeground(wxSTC_MARKDOWN_HEADER5, headingColour);
-    m_editor->StyleSetBold(wxSTC_MARKDOWN_HEADER6, true);
-    m_editor->StyleSetForeground(wxSTC_MARKDOWN_HEADER6, headingColour);
+    const wxColour headingColour(0x24, 0x57, 0xC5);
+    for (int style : { wxSTC_MARKDOWN_HEADER1, wxSTC_MARKDOWN_HEADER2,
+                       wxSTC_MARKDOWN_HEADER3, wxSTC_MARKDOWN_HEADER4,
+                       wxSTC_MARKDOWN_HEADER5, wxSTC_MARKDOWN_HEADER6 }) {
+        m_editor->StyleSetBold(style, true);
+        m_editor->StyleSetForeground(style, headingColour);
+    }
     m_editor->StyleSetBold(wxSTC_MARKDOWN_STRONG1, true);
+    m_editor->StyleSetForeground(wxSTC_MARKDOWN_STRONG1, wxColour(0x17, 0x20, 0x30));
     m_editor->StyleSetBold(wxSTC_MARKDOWN_STRONG2, true);
+    m_editor->StyleSetForeground(wxSTC_MARKDOWN_STRONG2, wxColour(0x17, 0x20, 0x30));
     m_editor->StyleSetItalic(wxSTC_MARKDOWN_EM1, true);
     m_editor->StyleSetItalic(wxSTC_MARKDOWN_EM2, true);
-    m_editor->StyleSetForeground(wxSTC_MARKDOWN_BLOCKQUOTE, wxColour(0x57, 0x60, 0x6A));
-    m_editor->StyleSetForeground(wxSTC_MARKDOWN_CODE, wxColour(0xA3, 0x15, 0x15));
-    m_editor->StyleSetForeground(wxSTC_MARKDOWN_CODE2, wxColour(0xA3, 0x15, 0x15));
-    m_editor->StyleSetForeground(wxSTC_MARKDOWN_CODEBK, wxColour(0x6E, 0x77, 0x81));
-    m_editor->StyleSetForeground(wxSTC_MARKDOWN_LINK, wxColour(0x09, 0x69, 0xDA));
-    m_editor->StyleSetForeground(wxSTC_MARKDOWN_ULIST_ITEM, wxColour(0x82, 0x50, 0xDF));
-    m_editor->StyleSetForeground(wxSTC_MARKDOWN_OLIST_ITEM, wxColour(0x82, 0x50, 0xDF));
-    m_editor->StyleSetForeground(wxSTC_MARKDOWN_HRULE, wxColour(0x8C, 0x95, 0x9F));
+    m_editor->StyleSetForeground(wxSTC_MARKDOWN_BLOCKQUOTE, wxColour(0x6F, 0x7F, 0x96));
+    m_editor->StyleSetItalic(wxSTC_MARKDOWN_BLOCKQUOTE, true);
+    m_editor->StyleSetForeground(wxSTC_MARKDOWN_CODE, wxColour(0xB4, 0x53, 0x09));
+    m_editor->StyleSetForeground(wxSTC_MARKDOWN_CODE2, wxColour(0xB4, 0x53, 0x09));
+    m_editor->StyleSetForeground(wxSTC_MARKDOWN_CODEBK, wxColour(0x83, 0x91, 0xA6));
+    m_editor->StyleSetForeground(wxSTC_MARKDOWN_LINK, ui::Accent);
+    m_editor->StyleSetForeground(wxSTC_MARKDOWN_ULIST_ITEM, ui::Accent);
+    m_editor->StyleSetForeground(wxSTC_MARKDOWN_OLIST_ITEM, ui::Accent);
+    m_editor->StyleSetForeground(wxSTC_MARKDOWN_HRULE, wxColour(0xB1, 0xBC, 0xCD));
 
+    m_editor->StyleSetForeground(wxSTC_STYLE_LINENUMBER, wxColour(0xB1, 0xBC, 0xCD));
+    m_editor->StyleSetBackground(wxSTC_STYLE_LINENUMBER, editorBg);
     m_editor->SetMarginType(0, wxSTC_MARGIN_NUMBER);
-    m_editor->SetMarginWidth(0, 44);
-    m_editor->SetMarginBackground(0, wxColour(0xF6, 0xF8, 0xFA));
-    m_editor->StyleSetForeground(wxSTC_STYLE_LINENUMBER, wxColour(0x8C, 0x95, 0x9F));
-    m_editor->StyleSetBackground(wxSTC_STYLE_LINENUMBER, wxColour(0xF6, 0xF8, 0xFA));
+    m_editor->SetMarginWidth(0, 46);
+    m_editor->SetMarginLeft(0);
+    m_editor->SetMarginBackground(0, editorBg);
+
+    m_editor->SetCaretLineVisible(true);
+    m_editor->SetCaretLineBackground(wxColour(0xF1, 0xF6, 0xFF));
+    m_editor->SetCaretForeground(wxColour(0x24, 0x57, 0xC5));
+    m_editor->SetSelBackground(true, wxColour(0xDC, 0xE9, 0xFF));
+    m_editor->SetSelForeground(true, ui::Text);
+    m_editor->SetExtraAscent(3);
+    m_editor->SetExtraDescent(3);
 
     m_editor->SetReadOnly(true);
 }
@@ -383,6 +484,7 @@ bool ReaderPanel::OpenDocument(const std::string& path)
     m_previewDirty = false;
     m_dirty = false;
     UpdateModeLayout();
+    RefreshDocBar();
 
     if (onDocumentOpened) {
         onDocumentOpened(m_currentPath);
@@ -447,6 +549,7 @@ bool ReaderPanel::CloseDocument()
         m_webView->SetPage(wxString(), "about:blank");
     }
     UpdateModeLayout();
+    RefreshDocBar();
 
     if (onDocumentOpened) {
         onDocumentOpened("");
@@ -486,6 +589,7 @@ bool ReaderPanel::Save()
     SetPreviewHtml(rendered.html);
     m_previewDirty = false;
 
+    RefreshDocBar();
     if (onDirtyChanged) {
         onDirtyChanged(false);
     }
@@ -523,6 +627,7 @@ void ReaderPanel::ReloadFromDisk()
     const bool wasDirty = m_dirty;
     m_dirty = false;
     UpdateModeLayout();
+    RefreshDocBar();
 
     if (wasDirty && onDirtyChanged) {
         onDirtyChanged(false);
@@ -544,6 +649,9 @@ std::string ReaderPanel::CurrentPath() const
 
 void ReaderPanel::SetMode(ReaderMode mode)
 {
+    if (m_modeControl) {
+        m_modeControl->SetSelection(static_cast<int>(mode));
+    }
     if (m_mode == mode) {
         return;
     }
@@ -556,6 +664,53 @@ void ReaderPanel::SetMode(ReaderMode mode)
     }
     if (onModeChanged) {
         onModeChanged(mode);
+    }
+}
+
+void ReaderPanel::SetWorkspaceRoot(const std::string& root)
+{
+    if (m_workspaceRoot == root) {
+        return;
+    }
+    m_workspaceRoot = root;
+    RefreshDocBar();
+}
+
+std::string ReaderPanel::DisplayPath() const
+{
+    if (m_currentPath.empty()) {
+        return "";
+    }
+    if (m_workspaceRoot.empty()) {
+        return BaseName(m_currentPath);
+    }
+    std::error_code ec;
+    const std::filesystem::path rootPath = std::filesystem::weakly_canonical(
+        std::filesystem::u8path(m_workspaceRoot), ec);
+    if (ec) {
+        return BaseName(m_currentPath);
+    }
+    ec.clear();
+    const std::filesystem::path filePath = std::filesystem::weakly_canonical(
+        std::filesystem::u8path(m_currentPath), ec);
+    if (ec) {
+        return BaseName(m_currentPath);
+    }
+    const std::filesystem::path relative = std::filesystem::relative(filePath, rootPath, ec);
+    if (ec || relative.empty() || relative.is_absolute()) {
+        return BaseName(m_currentPath);
+    }
+    const std::string generic = relative.generic_string();
+    if (generic.rfind("..", 0) == 0) {
+        return BaseName(m_currentPath);
+    }
+    return ReplacePathSeparators(generic);
+}
+
+void ReaderPanel::RefreshDocBar()
+{
+    if (m_docBar) {
+        m_docBar->Refresh();
     }
 }
 
@@ -582,16 +737,16 @@ void ReaderPanel::ScrollToHeading(const std::string& id)
 
 void ReaderPanel::UpdateModeLayout()
 {
-    if (!m_splitter || !m_emptyLabel) {
+    if (!m_splitter || !m_emptyView) {
         return;
     }
     if (m_currentPath.empty()) {
         m_splitter->Hide();
-        m_emptyLabel->Show();
+        m_emptyView->Show();
         Layout();
         return;
     }
-    m_emptyLabel->Hide();
+    m_emptyView->Hide();
     m_splitter->Show();
 
     if (m_mode == ReaderMode::Split) {
@@ -652,6 +807,7 @@ void ReaderPanel::UpdateDirty(bool dirty)
         return;
     }
     m_dirty = dirty;
+    RefreshDocBar();
     if (onDirtyChanged) {
         onDirtyChanged(dirty);
     }
@@ -770,22 +926,34 @@ void ReaderPanel::UpdateActiveHeading(const std::string& id)
 
 void ReaderPanel::RequestPendingScroll()
 {
-    if (!m_webView || m_pendingScrollId.empty()) {
+    if (!m_webView || m_pendingScrollId.empty() || m_scriptBusy) {
         return;
     }
+    m_scriptBusy = true;
     const std::string script = BuildScrollScript(m_pendingScrollId);
-    m_webView->RunScriptAsync(wxString::FromUTF8(script.data(), script.size()),
-                              reinterpret_cast<void*>(kQueryPendingScroll));
+    wxString result;
+    const bool ok = m_webView->RunScript(wxString::FromUTF8(script.data(), script.size()), &result);
+    m_scriptBusy = false;
+    if (ok && result == "true") {
+        m_pendingScrollId.clear();
+    }
 }
 
 void ReaderPanel::RequestActiveHeadingPoll()
 {
-    if (!m_webView || m_activeQueryInFlight) {
+    if (!m_webView || m_activeQueryInFlight || m_scriptBusy) {
         return;
     }
     m_activeQueryInFlight = true;
-    m_webView->RunScriptAsync(wxString::FromUTF8("String(window.markpadActiveHeading || '')"),
-                              reinterpret_cast<void*>(kQueryActiveHeading));
+    m_scriptBusy = true;
+    wxString result;
+    const bool ok =
+        m_webView->RunScript(wxString("String(window.markpadActiveHeading || '')"), &result);
+    m_scriptBusy = false;
+    m_activeQueryInFlight = false;
+    if (ok) {
+        UpdateActiveHeading(result.utf8_string());
+    }
 }
 
 }  // namespace markpad

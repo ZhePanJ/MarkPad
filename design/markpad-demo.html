@@ -1,0 +1,2139 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MarkPad — UI 样式参考</title>
+<style>
+/*
+  MarkPad static UI reference
+  Layout: 42px titlebar / 52px pane headers / 236px history panel / 28px statusbar
+  Main grid: 236px file tree | fluid reader | 220px outline; history spans full width
+  Colors, radii and type sizes are centralized in :root for direct wxWidgets mapping.
+*/
+:root {
+  --desktop-a: #edf1f8;
+  --desktop-b: #e1e7f2;
+  --window: #ffffff;
+  --surface-subtle: #f8f9fc;
+  --surface-soft: #f3f5f9;
+  --surface-hover: #f1f4f9;
+  --surface-active: #eaf2ff;
+  --border: #e4e8f0;
+  --border-soft: #edf0f5;
+  --border-strong: #d5dce8;
+  --text: #1b2432;
+  --text-secondary: #586578;
+  --text-muted: #8c96a7;
+  --accent: #2f6fed;
+  --accent-strong: #235ccf;
+  --accent-soft: #edf4ff;
+  --accent-line: #b9d2ff;
+  --success: #17a36b;
+  --success-soft: #eaf8f1;
+  --warning: #b7791f;
+  --warning-soft: #fff8eb;
+  --danger: #c23b3b;
+  --danger-soft: #fff2f2;
+  --diff-add-bg: #edf9f2;
+  --diff-add-text: #17633f;
+  --diff-del-bg: #fff1f1;
+  --diff-del-text: #b42318;
+  --radius-window: 14px;
+  --radius-panel: 10px;
+  --radius-control: 8px;
+  --radius-small: 6px;
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, "Cascadia Code", monospace;
+  --shadow-window: 0 30px 80px rgba(23, 37, 74, 0.18), 0 6px 20px rgba(23, 37, 74, 0.08);
+  --shadow-control: 0 1px 2px rgba(20, 32, 60, 0.08);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  background:
+    radial-gradient(1100px 640px at 12% -5%, rgba(255, 255, 255, 0.86), transparent 62%),
+    radial-gradient(900px 600px at 100% 8%, rgba(219, 229, 255, 0.7), transparent 58%),
+    linear-gradient(135deg, var(--desktop-a) 0%, var(--desktop-b) 100%);
+}
+
+button, input { font: inherit; }
+button { color: inherit; }
+
+.desktop {
+  min-width: 1120px;
+  min-height: 720px;
+  height: 100%;
+  padding: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.app-window {
+  width: min(1440px, 100%);
+  height: min(920px, 100%);
+  min-height: 672px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--window);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  border-radius: var(--radius-window);
+  box-shadow: var(--shadow-window);
+}
+
+/* Window chrome */
+.titlebar {
+  position: relative;
+  flex: 0 0 42px;
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  background: #f7f8fb;
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+}
+
+.traffic-lights {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 1;
+}
+
+.traffic-lights span {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+}
+
+.traffic-lights span:nth-child(1) { background: #ff5f57; }
+.traffic-lights span:nth-child(2) { background: #febc2e; }
+.traffic-lights span:nth-child(3) { background: #28c840; }
+
+.window-title {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 58%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: #4d596b;
+  letter-spacing: 0.01em;
+}
+
+/* App grid */
+.workspace {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr) 220px;
+  grid-template-rows: minmax(0, 1fr) 236px;
+}
+
+.workspace.history-collapsed {
+  grid-template-rows: minmax(0, 1fr) 46px;
+}
+
+.file-pane {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #fbfcfe;
+  border-right: 1px solid var(--border);
+}
+
+.reader-pane {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--window);
+}
+
+.outline-pane {
+  grid-column: 3;
+  grid-row: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #fbfcfe;
+  border-left: 1px solid var(--border);
+}
+
+.history-pane {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--window);
+  border-top: 1px solid var(--border);
+}
+
+.history-pane.collapsed .history-body { display: none; }
+
+/* Shared header pieces */
+.pane-head {
+  flex: 0 0 52px;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px 0 16px;
+}
+
+.pane-title {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text);
+  letter-spacing: 0.02em;
+}
+
+.pane-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 550;
+}
+
+.icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon.sm { width: 14px; height: 14px; }
+
+.icon-btn {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.icon-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-secondary);
+}
+
+.icon-btn:active { background: var(--surface-soft); }
+
+/* Left sidebar */
+.sidebar-brand {
+  padding-left: 14px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.brand-mark {
+  width: 25px;
+  height: 25px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  background: linear-gradient(135deg, #1f3a93 0%, #2f6fed 55%, #6347e8 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 2px 5px rgba(47, 111, 237, 0.25);
+}
+
+.brand-name {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #1a2230;
+}
+
+.workspace-row {
+  flex: 0 0 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 0 16px;
+  margin-bottom: 2px;
+}
+
+.workspace-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--text-secondary);
+}
+
+.workspace-label span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.workspace-label .icon { color: #7b8aa1; }
+
+.file-tree {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 8px 10px;
+}
+
+.tree-row {
+  width: 100%;
+  height: 31px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  text-align: left;
+  cursor: pointer;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.tree-row:hover { background: var(--surface-hover); }
+
+.tree-row.folder {
+  font-size: 12.5px;
+  font-weight: 550;
+  color: #465469;
+}
+
+.tree-row .chevron {
+  width: 12px;
+  height: 12px;
+  color: #9aa5b6;
+  transition: transform 140ms ease;
+}
+
+.tree-row.folder.collapsed .chevron { transform: rotate(-90deg); }
+.tree-row.folder .folder-icon { color: #8396b0; }
+
+.tree-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tree-count {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #a0abba;
+}
+
+.tree-children { padding-left: 14px; }
+.tree-children.collapsed { display: none; }
+
+.tree-row.file {
+  padding-left: 15px;
+  font-size: 12.5px;
+}
+
+.tree-row.file .file-icon { color: #9aa8bb; }
+
+.tree-row.file.active {
+  background: var(--surface-active);
+  color: #2457c5;
+  font-weight: 600;
+}
+
+.tree-row.file.active .file-icon { color: var(--accent); }
+
+.file-pane-footer {
+  flex: 0 0 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px 0 16px;
+  border-top: 1px solid var(--border-soft);
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.git-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex: 0 0 auto;
+}
+
+.status-dot.success {
+  background: var(--success);
+  box-shadow: 0 0 0 3px rgba(23, 163, 107, 0.1);
+}
+
+.branch-tag {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--surface-soft);
+  color: #7e8b9f;
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+/* Reader header */
+.doc-bar {
+  flex: 0 0 52px;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 18px 0 20px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--window);
+}
+
+.doc-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.doc-icon {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.doc-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: #172030;
+  line-height: 1.25;
+}
+
+.doc-path {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.2;
+}
+
+.saved-chip {
+  margin-left: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--success-soft);
+  color: #1a7a53;
+  font-size: 10.5px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.saved-chip .status-dot { width: 5px; height: 5px; background: var(--success); box-shadow: none; }
+
+.segmented {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 9px;
+  background: #f1f3f7;
+  border: 1px solid #e9edf3;
+  flex: 0 0 auto;
+}
+
+.seg-btn {
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #7a8699;
+  font-size: 11.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.seg-btn .icon { width: 13px; height: 13px; }
+
+.seg-btn:hover { color: #4a586d; }
+
+.seg-btn.active {
+  background: #fff;
+  color: #2457c5;
+  box-shadow: 0 1px 3px rgba(23, 37, 74, 0.12), 0 0 0 1px rgba(31, 60, 120, 0.04);
+}
+
+/* Reader body & preview */
+.reader-body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--window);
+}
+
+.preview-view,
+.source-view {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #d4dce8 transparent;
+}
+
+.preview-view {
+  padding: 34px 46px 64px;
+}
+
+.preview-article {
+  max-width: 710px;
+  margin: 0 auto;
+  color: #303b4c;
+  font-size: 15px;
+  line-height: 1.85;
+  word-break: break-word;
+}
+
+.reader-body[data-mode="preview"] .source-view { display: none; }
+.reader-body[data-mode="source"] .preview-view { display: none; }
+
+.reader-body[data-mode="source"] .source-view { display: block; }
+
+.reader-body[data-mode="split"] {
+  grid-template-columns: minmax(280px, 0.9fr) minmax(0, 1.1fr);
+}
+
+.reader-body[data-mode="split"] .source-view { display: block; }
+.reader-body[data-mode="split"] .preview-view {
+  display: block;
+  border-left: 1px solid var(--border);
+  padding: 24px 28px 48px;
+}
+
+.reader-body[data-mode="split"] .preview-article {
+  max-width: none;
+  font-size: 14px;
+  line-height: 1.78;
+}
+
+.reader-body[data-mode="split"] .preview-article h1 { font-size: 25px; }
+.reader-body[data-mode="split"] .preview-article h2 { font-size: 18px; margin-top: 24px; }
+
+.preview-article > :first-child { margin-top: 0 !important; }
+.preview-article h1,
+.preview-article h2,
+.preview-article h3 {
+  color: #141c29;
+  scroll-margin-top: 20px;
+}
+
+.preview-article h1 {
+  margin: 0 0 16px;
+  font-size: 30px;
+  line-height: 1.28;
+  font-weight: 720;
+  letter-spacing: -0.022em;
+}
+
+.preview-article h2 {
+  margin: 32px 0 10px;
+  font-size: 20px;
+  line-height: 1.35;
+  font-weight: 680;
+  letter-spacing: -0.01em;
+}
+
+.preview-article h3 {
+  margin: 23px 0 8px;
+  font-size: 16px;
+  line-height: 1.4;
+  font-weight: 650;
+}
+
+.preview-article p { margin: 11px 0; }
+
+.preview-article strong { color: #1b2432; font-weight: 650; }
+
+.preview-article a {
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px solid rgba(47, 111, 237, 0.28);
+}
+
+.preview-article a:hover { border-bottom-color: var(--accent); }
+
+.preview-article blockquote {
+  margin: 18px 0;
+  padding: 11px 16px;
+  border-left: 3px solid #6c95f5;
+  border-radius: 0 8px 8px 0;
+  background: #f4f7ff;
+  color: #53637b;
+}
+
+.preview-article blockquote p { margin: 0; }
+
+.preview-article ul,
+.preview-article ol {
+  margin: 10px 0;
+  padding-left: 22px;
+}
+
+.preview-article li { margin: 6px 0; padding-left: 2px; }
+.preview-article li::marker { color: #7d97c9; }
+
+.preview-article code {
+  padding: 1px 5px;
+  border: 1px solid #e5eaf2;
+  border-radius: 5px;
+  background: #f5f7fb;
+  color: #354256;
+  font-family: var(--font-mono);
+  font-size: 0.87em;
+}
+
+.preview-article pre {
+  margin: 16px 0;
+  padding: 13px 16px;
+  overflow-x: auto;
+  border: 1px solid #e2e8f1;
+  border-radius: 10px;
+  background: #f7f9fc;
+  line-height: 1.65;
+}
+
+.preview-article pre code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #334155;
+  font-size: 12.5px;
+  white-space: pre;
+}
+
+.preview-article table {
+  width: 100%;
+  margin: 16px 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.preview-article th {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: #f7f9fc;
+  color: #5a687c;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.preview-article td {
+  padding: 9px 12px;
+  border-top: 1px solid var(--border-soft);
+  color: #3d4a5c;
+}
+
+.preview-article tbody tr:first-child td { border-top: 0; }
+
+/* Source editor mock */
+.source-view {
+  padding: 18px 0 40px;
+  background: #fcfdff;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 24px;
+}
+
+.source-inner { min-width: max-content; padding-right: 24px; }
+
+.src-line {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  min-width: 100%;
+}
+
+.src-line:hover { background: #f6f8fc; }
+.src-line.active { background: #f1f6ff; }
+
+.src-no {
+  padding-right: 14px;
+  color: #b1bccd;
+  font-size: 11.5px;
+  text-align: right;
+  user-select: none;
+}
+
+.src-text {
+  white-space: pre;
+  color: #39465a;
+}
+
+.tok-heading { color: #2457c5; font-weight: 600; }
+.tok-quote { color: #6f7f96; font-style: italic; }
+.tok-code { color: #b45309; background: #fff7ed; border-radius: 4px; }
+.tok-strong { color: #172030; font-weight: 650; }
+.tok-link { color: #2f6fed; }
+.tok-muted { color: #8391a6; }
+.tok-list-marker { color: #2f6fed; }
+
+/* Outline */
+.outline-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 10px 12px;
+}
+
+.outline-item {
+  --level: 1;
+  position: relative;
+  width: 100%;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  padding: 6px 10px 6px calc(10px + (var(--level) - 1) * 12px);
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #5e6b7f;
+  font-size: 12.5px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.outline-item[style*="--level: 1"] {
+  color: #253247;
+  font-weight: 650;
+}
+
+.outline-item[style*="--level: 3"] {
+  font-size: 12px;
+  color: #7a879a;
+}
+
+.outline-item:hover { background: var(--surface-hover); color: var(--text-secondary); }
+
+.outline-item.active {
+  background: var(--surface-active);
+  color: #2457c5;
+  font-weight: 600;
+}
+
+.outline-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.outline-item[style*="--level: 1"].active { color: #1f4fb7; }
+
+.outline-footer {
+  flex: 0 0 auto;
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--border-soft);
+  color: #9aa5b5;
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+/* History panel */
+.history-head {
+  flex: 0 0 46px;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 0 12px 0 16px;
+  background: #f9fafc;
+  border-bottom: 1px solid var(--border);
+}
+
+.history-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #273247;
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.history-title > .icon { color: #708198; }
+
+.count-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: #edf1f7;
+  color: #7c889a;
+  font-size: 10.5px;
+  font-weight: 550;
+}
+
+.branch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: #eef2f8;
+  color: #6a7890;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.branch-pill .icon { width: 11px; height: 11px; }
+
+.history-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.commit-form {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.commit-input {
+  width: 228px;
+  height: 29px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.commit-input::placeholder { color: #a7b1c0; }
+
+.commit-input:focus {
+  border-color: #9cb9f5;
+  box-shadow: 0 0 0 3px rgba(47, 111, 237, 0.1);
+}
+
+.btn {
+  height: 29px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.btn.primary {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 1px 2px rgba(35, 92, 207, 0.24);
+}
+
+.btn.primary:hover { background: var(--accent-strong); }
+.btn.primary:active { background: #1d4eb4; }
+
+.btn.secondary {
+  border-color: var(--border-strong);
+  background: #fff;
+  color: #4d5a6d;
+  box-shadow: var(--shadow-control);
+}
+
+.btn.secondary:hover {
+  border-color: #c3cede;
+  background: #fafbfd;
+}
+
+.btn.ghost {
+  height: 27px;
+  padding: 0 9px;
+  border-color: var(--border);
+  background: #fff;
+  color: #627086;
+  font-size: 11.5px;
+}
+
+.btn.ghost:hover {
+  border-color: #e4b6b6;
+  background: #fff8f8;
+  color: #a93636;
+}
+
+.switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #647186;
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.switch-label input { position: absolute; opacity: 0; pointer-events: none; }
+
+.switch {
+  position: relative;
+  width: 28px;
+  height: 16px;
+  border-radius: 999px;
+  background: #d6dde8;
+  transition: background 150ms ease;
+}
+
+.switch::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(20, 32, 60, 0.22);
+  transition: transform 150ms ease;
+}
+
+.switch-label input:checked + .switch { background: var(--accent); }
+.switch-label input:checked + .switch::after { transform: translateX(12px); }
+
+.history-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 54%) minmax(0, 46%);
+  overflow: hidden;
+}
+
+.history-list-wrap {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 7px 10px 9px 14px;
+}
+
+.history-columns,
+.history-row {
+  display: grid;
+  grid-template-columns: 86px 66px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+}
+
+.history-columns {
+  flex: 0 0 23px;
+  padding: 0 10px;
+  color: #9aa5b6;
+  font-size: 10.5px;
+  font-weight: 550;
+}
+
+.history-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.history-row {
+  width: 100%;
+  min-height: 37px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background 110ms ease;
+}
+
+.history-row:hover { background: var(--surface-hover); }
+
+.history-row.active {
+  background: var(--surface-active);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.history-row .time {
+  color: #8490a3;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.history-row .hash {
+  color: #637189;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.history-row .subject {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #4c596d;
+  font-size: 12px;
+}
+
+.history-row.active .subject { color: #2457c5; font-weight: 550; }
+.history-row.active .hash { color: #3b69c9; }
+
+.diff-panel {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 14px 11px;
+  border-left: 1px solid var(--border);
+}
+
+.diff-head {
+  flex: 0 0 27px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 5px;
+}
+
+.diff-file {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: #5e6c81;
+  font-size: 11.5px;
+}
+
+.diff-file .icon { color: #8195b2; }
+
+.diff-path {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.diff-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.diff-stats .plus { color: #16855b; }
+.diff-stats .minus { color: #b43a3a; }
+
+.diff-view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #fbfcfe;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 20px;
+}
+
+.diff-lines { min-width: max-content; padding: 5px 0; }
+
+.diff-line {
+  display: flex;
+  min-width: 100%;
+  color: #4e5c71;
+}
+
+.diff-num {
+  flex: 0 0 28px;
+  padding-right: 8px;
+  color: #b2bdcb;
+  font-size: 10.5px;
+  text-align: right;
+  user-select: none;
+}
+
+.diff-text {
+  padding-right: 16px;
+  white-space: pre;
+}
+
+.diff-line.add { background: var(--diff-add-bg); color: var(--diff-add-text); }
+.diff-line.add .diff-num { color: #72b998; }
+.diff-line.del { background: var(--diff-del-bg); color: var(--diff-del-text); }
+.diff-line.del .diff-num { color: #d69a9a; }
+.diff-line.meta { background: #f3f6fb; color: #78879c; }
+.diff-line.meta .diff-text { color: #78879c; }
+
+.diff-empty {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 18px;
+  color: #8d98aa;
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+.diff-empty .icon { color: #aab6c7; }
+
+/* Status bar */
+.statusbar {
+  flex: 0 0 28px;
+  height: 28px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 14px;
+  padding: 0 14px;
+  border-top: 1px solid var(--border);
+  background: #f9fafc;
+  color: #7c889b;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.status-field {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status-field.center {
+  color: #5e6c82;
+  font-weight: 550;
+  padding: 0 8px;
+}
+
+.status-field.right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  color: #6d7b8f;
+}
+
+.status-field.right.warn { color: var(--warning); }
+.status-field.right .status-dot { box-shadow: none; }
+
+/* Restore dialog */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(22, 32, 52, 0.24);
+  backdrop-filter: blur(3px);
+}
+
+.modal-backdrop[hidden] { display: none; }
+
+.modal {
+  width: 380px;
+  padding: 22px 22px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  border-radius: 13px;
+  background: #fff;
+  box-shadow: 0 22px 60px rgba(20, 34, 66, 0.26);
+}
+
+.modal-icon {
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.modal-icon .icon { width: 18px; height: 18px; }
+
+.modal h3 {
+  margin: 0 0 7px;
+  color: #182131;
+  font-size: 15px;
+  font-weight: 680;
+}
+
+.modal p {
+  margin: 0;
+  color: #5d6a7f;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.modal p code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #f1f4f9;
+  color: #354256;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+/* Subtle scrollbars */
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: #d4dce8;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background: #bdc8d8; background-clip: padding-box; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-folder" viewBox="0 0 24 24">
+    <path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+  </symbol>
+  <symbol id="i-file" viewBox="0 0 24 24">
+    <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/>
+    <path d="M14 3v5h5M8.5 13h7M8.5 16.5h5"/>
+  </symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24">
+    <path d="M6 9l6 6 6-6"/>
+  </symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24">
+    <path d="M20 11a8 8 0 0 0-14.6-3M4 5v4h4M4 13a8 8 0 0 0 14.6 3M20 19v-4h-4"/>
+  </symbol>
+  <symbol id="i-code" viewBox="0 0 24 24">
+    <path d="M8 9l-4 3 4 3M16 9l4 3-4 3M13 5l-2 14"/>
+  </symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24">
+    <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/>
+    <circle cx="12" cy="12" r="2.6"/>
+  </symbol>
+  <symbol id="i-columns" viewBox="0 0 24 24">
+    <rect x="3" y="4" width="18" height="16" rx="2"/>
+    <path d="M12 4v16"/>
+  </symbol>
+  <symbol id="i-history" viewBox="0 0 24 24">
+    <path d="M3.5 12a8.5 8.5 0 1 0 2.4-5.9L3.5 8.4"/>
+    <path d="M3.5 4.5v3.9h3.9M12 7.5V12l3 1.8"/>
+  </symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24">
+    <circle cx="6" cy="5.5" r="2.2"/>
+    <circle cx="6" cy="18.5" r="2.2"/>
+    <circle cx="18" cy="9" r="2.2"/>
+    <path d="M6 7.7v8.6M18 11.2c0 3.2-5.8 2.6-10.3 4.6"/>
+  </symbol>
+  <symbol id="i-check" viewBox="0 0 24 24">
+    <path d="M5 12.5l4.2 4.2L19 6.5"/>
+  </symbol>
+  <symbol id="i-restore" viewBox="0 0 24 24">
+    <path d="M4 12a8 8 0 1 0 2.3-5.7L4 8.6M4 4.5v4.1h4.1"/>
+  </symbol>
+</svg>
+
+<div class="desktop">
+  <main class="app-window" id="app">
+    <header class="titlebar">
+      <div class="traffic-lights" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div class="window-title" id="windowTitle">MarkPad — 产品随笔.md</div>
+    </header>
+
+    <div class="workspace" id="workspace">
+      <!-- Left: file tree -->
+      <aside class="file-pane">
+        <div class="pane-head sidebar-brand">
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true">M</span>
+            <span class="brand-name">MarkPad</span>
+          </div>
+          <button class="icon-btn" type="button" title="打开文件夹" aria-label="打开文件夹">
+            <svg class="icon"><use href="#i-folder"></use></svg>
+          </button>
+        </div>
+
+        <div class="workspace-row">
+          <div class="workspace-label">
+            <svg class="icon sm"><use href="#i-folder"></use></svg>
+            <span>我的笔记</span>
+          </div>
+          <button class="icon-btn" type="button" title="刷新目录" aria-label="刷新目录">
+            <svg class="icon sm"><use href="#i-refresh"></use></svg>
+          </button>
+        </div>
+
+        <nav class="file-tree" aria-label="工作区文件">
+          <button class="tree-row folder" type="button" data-toggle="docs" aria-expanded="true">
+            <svg class="icon chevron"><use href="#i-chevron"></use></svg>
+            <svg class="icon folder-icon"><use href="#i-folder"></use></svg>
+            <span class="tree-label">docs</span>
+            <span class="tree-count">3</span>
+          </button>
+          <div class="tree-children" data-group="docs">
+            <button class="tree-row file active" type="button" data-doc="product">
+              <svg class="icon file-icon"><use href="#i-file"></use></svg>
+              <span class="tree-label">产品随笔.md</span>
+            </button>
+            <button class="tree-row file" type="button" data-doc="guide">
+              <svg class="icon file-icon"><use href="#i-file"></use></svg>
+              <span class="tree-label">设计规范.md</span>
+            </button>
+            <button class="tree-row file" type="button" data-doc="changelog">
+              <svg class="icon file-icon"><use href="#i-file"></use></svg>
+              <span class="tree-label">更新日志.md</span>
+            </button>
+          </div>
+
+          <button class="tree-row folder" type="button" data-toggle="notes" aria-expanded="true">
+            <svg class="icon chevron"><use href="#i-chevron"></use></svg>
+            <svg class="icon folder-icon"><use href="#i-folder"></use></svg>
+            <span class="tree-label">notes</span>
+            <span class="tree-count">1</span>
+          </button>
+          <div class="tree-children" data-group="notes">
+            <button class="tree-row file" type="button" data-doc="ideas">
+              <svg class="icon file-icon"><use href="#i-file"></use></svg>
+              <span class="tree-label">灵感记录.md</span>
+            </button>
+          </div>
+
+          <button class="tree-row file" type="button" data-doc="readme">
+            <svg class="icon file-icon"><use href="#i-file"></use></svg>
+            <span class="tree-label">README.md</span>
+          </button>
+        </nav>
+
+        <div class="file-pane-footer">
+          <span class="git-status"><span class="status-dot success"></span>Git 已连接</span>
+          <span class="branch-tag">main</span>
+        </div>
+      </aside>
+
+      <!-- Center: reader -->
+      <section class="reader-pane">
+        <div class="doc-bar">
+          <div class="doc-identity">
+            <div class="doc-icon" aria-hidden="true">
+              <svg class="icon"><use href="#i-file"></use></svg>
+            </div>
+            <div>
+              <div class="doc-title" id="docTitle">产品随笔.md</div>
+              <div class="doc-path" id="docPath">docs / 产品随笔.md</div>
+            </div>
+            <span class="saved-chip"><span class="status-dot"></span>已保存</span>
+          </div>
+          <div class="segmented" role="group" aria-label="阅读模式">
+            <button class="seg-btn" type="button" data-mode="source" aria-pressed="false">
+              <svg class="icon"><use href="#i-code"></use></svg>源码
+            </button>
+            <button class="seg-btn active" type="button" data-mode="preview" aria-pressed="true">
+              <svg class="icon"><use href="#i-eye"></use></svg>预览
+            </button>
+            <button class="seg-btn" type="button" data-mode="split" aria-pressed="false">
+              <svg class="icon"><use href="#i-columns"></use></svg>分栏
+            </button>
+          </div>
+        </div>
+
+        <div class="reader-body" data-mode="preview" id="readerBody">
+          <article class="preview-view" id="previewView" aria-label="Markdown 预览">
+            <div class="preview-article" id="previewArticle"></div>
+          </article>
+          <div class="source-view" aria-label="Markdown 源码">
+            <div class="source-inner" id="sourceInner"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: outline -->
+      <aside class="outline-pane">
+        <div class="pane-head">
+          <div class="pane-title">目录</div>
+          <span class="pane-count" id="headingCount">0</span>
+        </div>
+        <nav class="outline-list" id="outlineList" aria-label="文档目录"></nav>
+        <div class="outline-footer">点击标题定位 · 滚动自动高亮</div>
+      </aside>
+
+      <!-- Bottom: git history -->
+      <section class="history-pane" id="historyPane" aria-label="版本历史">
+        <div class="history-head">
+          <div class="history-title">
+            <svg class="icon"><use href="#i-history"></use></svg>
+            <span>版本历史</span>
+            <span class="count-pill" id="historyCount">3 个版本</span>
+            <span class="branch-pill"><svg class="icon"><use href="#i-branch"></use></svg>main</span>
+          </div>
+          <div class="history-actions">
+            <form class="commit-form" id="commitForm">
+              <input class="commit-input" id="commitInput" type="text" placeholder="提交信息（手动提交当前文档）" autocomplete="off">
+              <button class="btn primary" type="submit">提交当前文档</button>
+            </form>
+            <label class="switch-label">
+              <span>保存时自动快照</span>
+              <input type="checkbox" id="autoSnapshot" checked>
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+            <button class="icon-btn" id="collapseHistory" type="button" title="收起版本历史" aria-label="收起版本历史">
+              <svg class="icon sm" id="collapseIcon"><use href="#i-chevron"></use></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="history-body">
+          <div class="history-list-wrap">
+            <div class="history-columns">
+              <span>时间</span>
+              <span>版本</span>
+              <span>提交信息</span>
+            </div>
+            <div class="history-list" id="historyList"></div>
+          </div>
+          <div class="diff-panel">
+            <div class="diff-head">
+              <div class="diff-file">
+                <svg class="icon sm"><use href="#i-file"></use></svg>
+                <span class="diff-path" id="diffPath">docs / 产品随笔.md</span>
+                <span class="diff-stats" id="diffStats"></span>
+              </div>
+              <button class="btn ghost" id="restoreBtn" type="button">还原到此版本</button>
+            </div>
+            <div class="diff-view" id="diffView"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <footer class="statusbar">
+      <div class="status-field" id="statusDoc">当前文档：产品随笔.md</div>
+      <div class="status-field center" id="statusMode">模式：预览</div>
+      <div class="status-field right" id="statusNotice"><span class="status-dot success"></span><span>已保存：产品随笔.md</span></div>
+    </footer>
+  </main>
+</div>
+
+<!-- Restore confirmation dialog -->
+<div class="modal-backdrop" id="restoreModal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-icon" aria-hidden="true">
+      <svg class="icon"><use href="#i-restore"></use></svg>
+    </div>
+    <h3 id="modalTitle">还原到此版本？</h3>
+    <p id="modalMessage"></p>
+    <div class="modal-actions">
+      <button class="btn secondary" type="button" id="modalCancel">取消</button>
+      <button class="btn primary" type="button" id="modalConfirm">还原</button>
+    </div>
+  </div>
+</div>
+
+<script type="text/markdown" id="doc-product">
+# 把阅读留在本地
+
+> 一个好的阅读工具，应该像一张安静的纸。
+
+MarkPad 是一个本地优先的 Markdown 阅读与轻量编辑工具。它不追踪你，也不要求你把文字交给云端。
+
+## 为什么是本地优先
+
+你的文件始终保存在自己的磁盘上，版本历史也只围绕当前文档增长：
+
+- **可迁移**：所有内容都是普通 Markdown 文件。
+- **可追溯**：每次保存都会留下清晰的快照。
+- **可退出**：没有锁定格式，也没有云端依赖。
+
+## 设计与克制
+
+好的界面不应该抢走内容的注意力。我们只保留三件事：清晰的目录、舒适的排版，以及随时可查的版本历史。
+
+### 字体与留白
+
+正文使用系统中文字体，行高保持在 `1.8` 左右；每段控制在 3–4 行内，让视线自然向下移动。
+
+### 色彩与层次
+
+背景保持低饱和的暖灰，强调色只用于当前状态和可操作的位置。选中项使用柔和的蓝色底，而不是高对比描边。
+
+```bash
+# 打开一个本地工作区
+markpad open ~/Documents/我的笔记
+```
+
+## 每日记录
+
+| 日期 | 内容 | 状态 |
+| --- | --- | --- |
+| 12.24 | 完成阅读器排版 | 已完成 |
+| 12.25 | 接入本地版本历史 | 已完成 |
+| 12.27 | 打磨程序坞图标 | 进行中 |
+
+## 延伸阅读
+
+- [Markdown 写作指南](https://example.com)
+- [本地优先软件清单](https://example.com)
+</script>
+
+<script type="text/markdown" id="doc-guide">
+# 设计规范
+
+一份克制、清晰的界面规范，帮助内容成为视觉的中心。
+
+## 间距与节奏
+
+- 基础间距使用 4px 网格。
+- 主要面板内边距保持在 16–24px。
+- 控件高度以 28px、32px、36px 为主。
+
+### 圆角
+
+窗口使用 14px 圆角，卡片与输入框使用 8–10px 圆角。
+
+## 色彩
+
+强调色仅用于当前状态、链接与主要操作，避免大面积铺色。
+</script>
+
+<script type="text/markdown" id="doc-changelog">
+# 更新日志
+
+## 0.1.0
+
+- 完成三栏阅读布局与目录联动。
+- 接入本地 Git 版本历史。
+- 新增程序坞应用图标。
+
+## 下一步
+
+继续打磨字体、间距与快捷键体验。
+</script>
+
+<script type="text/markdown" id="doc-ideas">
+# 灵感记录
+
+## 阅读体验
+
+把目录、正文与版本放在同一个安静的窗口里。
+
+## 待办
+
+- 补充键盘导航
+- 优化长文档滚动
+- 尝试更多排版主题
+</script>
+
+<script type="text/markdown" id="doc-readme">
+# MarkPad
+
+一个本地优先的 Markdown 阅读与轻量编辑工具。
+
+## 特性
+
+- 源码 / 预览 / 分栏三种阅读模式
+- 自动快照与手动提交
+- 清晰的目录联动与版本对比
+</script>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+
+  const DOC_META = {
+    product: { title: '产品随笔.md', path: 'docs / 产品随笔.md' },
+    guide: { title: '设计规范.md', path: 'docs / 设计规范.md' },
+    changelog: { title: '更新日志.md', path: 'docs / 更新日志.md' },
+    ideas: { title: '灵感记录.md', path: 'notes / 灵感记录.md' },
+    readme: { title: 'README.md', path: 'README.md' }
+  };
+
+  const COMMITS = [
+    {
+      time: '今天 18:42',
+      hash: 'a1b2c3d',
+      subject: '更新：补充字体与留白',
+      stats: '+2 −1',
+      startOld: 33,
+      startNew: 33,
+      diff: [
+        '@@ -33,7 +33,7 @@',
+        ' 好的界面不应该抢走内容的注意力。',
+        '-我们只保留三件事：目录、编辑、历史。',
+        '+我们只保留三件事：清晰的目录、舒适的排版，',
+        '+以及随时可查的版本历史。',
+        ' '
+      ]
+    },
+    {
+      time: '昨天 21:14',
+      hash: '7e4d2a1',
+      subject: 'snapshot: docs/产品随笔.md @ 2026-12-26 21:14:05',
+      stats: '0',
+      startOld: 0,
+      startNew: 0,
+      diff: []
+    },
+    {
+      time: '昨天 20:02',
+      hash: 'c93f08b',
+      subject: '初始提交：中文标题',
+      stats: '+6 −0',
+      startOld: 0,
+      startNew: 0,
+      diff: [
+        '@@ -0,0 +1,6 @@',
+        '+# 把阅读留在本地',
+        '+',
+        '+> 一个好的阅读工具，应该像一张安静的纸。',
+        '+',
+        '+MarkPad 是一个本地优先的 Markdown 阅读与轻量编辑工具。',
+        '+它不追踪你，也不要求你把文字交给云端。'
+      ]
+    }
+  ];
+
+  const elements = {
+    workspace: $('workspace'),
+    windowTitle: $('windowTitle'),
+    docTitle: $('docTitle'),
+    docPath: $('docPath'),
+    readerBody: $('readerBody'),
+    previewView: $('previewView'),
+    previewArticle: $('previewArticle'),
+    sourceInner: $('sourceInner'),
+    outlineList: $('outlineList'),
+    headingCount: $('headingCount'),
+    historyPane: $('historyPane'),
+    historyList: $('historyList'),
+    historyCount: $('historyCount'),
+    diffPath: $('diffPath'),
+    diffStats: $('diffStats'),
+    diffView: $('diffView'),
+    statusDoc: $('statusDoc'),
+    statusMode: $('statusMode'),
+    statusNotice: $('statusNotice'),
+    commitForm: $('commitForm'),
+    commitInput: $('commitInput'),
+    autoSnapshot: $('autoSnapshot'),
+    collapseHistory: $('collapseHistory'),
+    collapseIcon: $('collapseIcon'),
+    restoreBtn: $('restoreBtn'),
+    restoreModal: $('restoreModal'),
+    modalMessage: $('modalMessage'),
+    modalCancel: $('modalCancel'),
+    modalConfirm: $('modalConfirm')
+  };
+
+  const state = {
+    doc: 'product',
+    mode: 'preview',
+    selectedCommit: 0,
+    outline: [],
+    activeHeading: ''
+  };
+
+  const modeLabels = { source: '源码', preview: '预览', split: '分栏' };
+
+  function escapeHtml(text) {
+    return text.replace(/[&<>"']/g, (ch) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+  }
+
+  function inlineMarkdown(text) {
+    let html = escapeHtml(text);
+    html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+    html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (match, label, url) => {
+      if (!/^https?:\/\//.test(url)) return label;
+      return `<a href="${url}" target="_blank" rel="noreferrer">${label}</a>`;
+    });
+    return html;
+  }
+
+  function slugify(text, used) {
+    const base = text.trim().toLowerCase()
+      .replace(/\s+/g, '-')
+      .replace(/[^\p{L}\p{N}_-]/gu, '')
+      .replace(/^-+|-+$/g, '') || 'section';
+    let slug = base;
+    let index = 1;
+    while (used.has(slug)) slug = `${base}-${index++}`;
+    used.add(slug);
+    return slug;
+  }
+
+  function renderMarkdown(markdown) {
+    const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+    const html = [];
+    const outline = [];
+    const usedSlugs = new Set();
+    let index = 0;
+
+    while (index < lines.length) {
+      const line = lines[index];
+
+      if (!line.trim()) {
+        index += 1;
+        continue;
+      }
+
+      if (/^```/.test(line.trim())) {
+        const lang = line.trim().slice(3).trim();
+        const code = [];
+        index += 1;
+        while (index < lines.length && !/^```/.test(lines[index].trim())) {
+          code.push(lines[index]);
+          index += 1;
+        }
+        if (index < lines.length) index += 1;
+        const cls = lang ? ` class="language-${escapeHtml(lang)}"` : '';
+        html.push(`<pre><code${cls}>${escapeHtml(code.join('\n'))}</code></pre>`);
+        continue;
+      }
+
+      const heading = line.match(/^(#{1,3})\s+(.+)$/);
+      if (heading) {
+        const level = heading[1].length;
+        const text = heading[2].trim();
+        const id = slugify(text, usedSlugs);
+        outline.push({ level, text, id });
+        html.push(`<h${level} id="${id}">${inlineMarkdown(text)}</h${level}>`);
+        index += 1;
+        continue;
+      }
+
+      if (/^>\s?/.test(line)) {
+        const quote = [];
+        while (index < lines.length && /^>\s?/.test(lines[index])) {
+          quote.push(lines[index].replace(/^>\s?/, ''));
+          index += 1;
+        }
+        html.push(`<blockquote><p>${inlineMarkdown(quote.join(' '))}</p></blockquote>`);
+        continue;
+      }
+
+      if (/^-\s+/.test(line)) {
+        const items = [];
+        while (index < lines.length && /^-\s+/.test(lines[index])) {
+          items.push(lines[index].replace(/^-\s+/, ''));
+          index += 1;
+        }
+        html.push(`<ul>${items.map((item) => `<li>${inlineMarkdown(item)}</li>`).join('')}</ul>`);
+        continue;
+      }
+
+      if (/^\|/.test(line) && index + 1 < lines.length && /^\|[\s:|-]+\|?$/.test(lines[index + 1].trim())) {
+        const parseRow = (row) => row.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim());
+        const headers = parseRow(line);
+        index += 2;
+        const rows = [];
+        while (index < lines.length && /^\|/.test(lines[index])) {
+          rows.push(parseRow(lines[index]));
+          index += 1;
+        }
+        html.push(
+          '<table><thead><tr>' +
+          headers.map((header) => `<th>${inlineMarkdown(header)}</th>`).join('') +
+          '</tr></thead><tbody>' +
+          rows.map((row) => '<tr>' + row.map((cell) => `<td>${inlineMarkdown(cell)}</td>`).join('') + '</tr>').join('') +
+          '</tbody></table>'
+        );
+        continue;
+      }
+
+      const paragraph = [];
+      while (index < lines.length && lines[index].trim() &&
+             !/^(#{1,3})\s+|^```|^>\s?|^-\s+|^\|/.test(lines[index])) {
+        paragraph.push(lines[index]);
+        index += 1;
+      }
+      html.push(`<p>${paragraph.map(inlineMarkdown).join('<br>')}</p>`);
+    }
+
+    return { html: html.join('\n'), outline };
+  }
+
+  function highlightSourceLine(line) {
+    let escaped = escapeHtml(line);
+    if (/^\s*```/.test(line)) return `<span class="tok-muted">${escaped}</span>`;
+    if (/^#{1,6}\s/.test(line)) return `<span class="tok-heading">${escaped}</span>`;
+    if (/^\s*>/.test(line)) return `<span class="tok-quote">${escaped}</span>`;
+    if (/^\s*\|/.test(line)) return `<span class="tok-table">${escaped}</span>`;
+
+    let prefix = '';
+    if (/^-\s/.test(line)) {
+      const splitAt = escaped.indexOf(' ');
+      prefix = `<span class="tok-list-marker">${escaped.slice(0, splitAt + 1)}</span>`;
+      escaped = escaped.slice(splitAt + 1);
+    }
+
+    escaped = escaped
+      .replace(/`([^`]+)`/g, '<span class="tok-code">`$1`</span>')
+      .replace(/\*\*([^*]+)\*\*/g, '<span class="tok-strong">**$1**</span>')
+      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<span class="tok-link">[$1]($2)</span>');
+
+    return prefix + escaped;
+  }
+
+  function renderSource(markdown) {
+    elements.sourceInner.innerHTML = markdown.split('\n').map((line, index) => {
+      const active = index === 0 ? ' active' : '';
+      return `<div class="src-line${active}"><span class="src-no">${index + 1}</span><span class="src-text">${highlightSourceLine(line)}</span></div>`;
+    }).join('');
+  }
+
+  function setActiveOutline(id) {
+    if (state.activeHeading === id) return;
+    state.activeHeading = id;
+    elements.outlineList.querySelectorAll('.outline-item').forEach((item) => {
+      item.classList.toggle('active', item.dataset.heading === id);
+    });
+  }
+
+  function renderOutline(outline) {
+    state.outline = outline;
+    state.activeHeading = '';
+    elements.headingCount.textContent = String(outline.length);
+    elements.outlineList.innerHTML = outline.map((item) => (
+      `<button class="outline-item" type="button" data-heading="${item.id}" style="--level: ${item.level}">${escapeHtml(item.text)}</button>`
+    )).join('');
+
+    elements.outlineList.querySelectorAll('.outline-item').forEach((button) => {
+      button.addEventListener('click', () => {
+        const id = button.dataset.heading;
+        if (state.mode === 'source') setMode('preview');
+        setActiveOutline(id);
+        requestAnimationFrame(() => {
+          const heading = document.getElementById(id);
+          if (!heading) return;
+          const target = elements.previewView.scrollTop +
+            heading.getBoundingClientRect().top - elements.previewView.getBoundingClientRect().top - 22;
+          elements.previewView.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
+        });
+      });
+    });
+  }
+
+  function updateActiveHeadingFromScroll() {
+    if (state.mode === 'source') return;
+    const headings = Array.from(elements.previewArticle.querySelectorAll('h1, h2, h3'));
+    if (!headings.length) return;
+    const threshold = elements.previewView.getBoundingClientRect().top + 70;
+    let current = headings[0];
+    for (const heading of headings) {
+      if (heading.getBoundingClientRect().top <= threshold) current = heading;
+      else break;
+    }
+    setActiveOutline(current.id);
+  }
+
+  function setMode(mode) {
+    state.mode = mode;
+    elements.readerBody.dataset.mode = mode;
+    document.querySelectorAll('.seg-btn').forEach((button) => {
+      const active = button.dataset.mode === mode;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+    elements.statusMode.textContent = `模式：${modeLabels[mode]}`;
+    if (mode !== 'source') {
+      requestAnimationFrame(updateActiveHeadingFromScroll);
+    }
+  }
+
+  function normalizeDiffLines(commit) {
+    let oldLine = commit.startOld;
+    let newLine = commit.startNew;
+    return commit.diff.map((raw) => {
+      const marker = raw[0];
+      if (marker === '@') return { kind: 'meta', old: '', next: '', text: raw };
+      if (marker === '+') {
+        const row = { kind: 'add', old: '', next: String(newLine++), text: raw };
+        return row;
+      }
+      if (marker === '-') {
+        return { kind: 'del', old: String(oldLine++), next: '', text: raw };
+      }
+      return { kind: 'ctx', old: String(oldLine++), next: String(newLine++), text: raw };
+    });
+  }
+
+  function commitSubject(commit) {
+    if (commit.subject.startsWith('snapshot:')) {
+      return `snapshot: ${DOC_META[state.doc].path} @ 2026-12-26 21:14:05`;
+    }
+    return commit.subject;
+  }
+
+  function renderHistoryList() {
+    elements.historyCount.textContent = `${COMMITS.length} 个版本`;
+    elements.historyList.innerHTML = COMMITS.map((commit, index) => {
+      const active = index === state.selectedCommit ? ' active' : '';
+      return `<button class="history-row${active}" type="button" data-commit="${index}">` +
+        `<span class="time">${commit.time}</span>` +
+        `<code class="hash">${commit.hash}</code>` +
+        `<span class="subject">${escapeHtml(commitSubject(commit))}</span>` +
+        `</button>`;
+    }).join('');
+
+    elements.historyList.querySelectorAll('.history-row').forEach((row) => {
+      row.addEventListener('click', () => {
+        state.selectedCommit = Number(row.dataset.commit);
+        renderHistoryList();
+        renderDiff(COMMITS[state.selectedCommit]);
+        const commit = COMMITS[state.selectedCommit];
+        setNotice(`已选择版本 ${commit.hash}`, 'neutral');
+      });
+    });
+  }
+
+  function renderDiff(commit) {
+    elements.diffPath.textContent = DOC_META[state.doc].path;
+    elements.diffStats.innerHTML = commit.diff.length
+      ? `<span class="plus">+</span><span>${commit.stats.replace('+', '').replace(' −', ' / −')}</span>`
+      : '';
+
+    if (!commit.diff.length) {
+      elements.diffView.innerHTML = '<div class="diff-empty"><svg class="icon sm"><use href="#i-check"></use></svg><span>与当前内容无差异</span></div>';
+      return;
+    }
+
+    const rows = normalizeDiffLines(commit).map((line) => {
+      const nums = `<span class="diff-num">${line.old}</span><span class="diff-num">${line.next}</span>`;
+      return `<div class="diff-line ${line.kind}">${nums}<span class="diff-text">${escapeHtml(line.text)}</span></div>`;
+    }).join('');
+    elements.diffView.innerHTML = `<div class="diff-lines">${rows}</div>`;
+  }
+
+  function setNotice(text, tone = 'success') {
+    const dotClass = tone === 'success' ? 'success' : '';
+    elements.statusNotice.innerHTML = `<span class="status-dot ${dotClass}"></span><span>${escapeHtml(text)}</span>`;
+    elements.statusNotice.classList.toggle('warn', tone === 'warn');
+  }
+
+  function openDocument(docId) {
+    if (!DOC_META[docId]) return;
+    state.doc = docId;
+    const meta = DOC_META[docId];
+    const source = $(`doc-${docId}`).textContent.trim();
+
+    document.querySelectorAll('.tree-row.file').forEach((row) => {
+      row.classList.toggle('active', row.dataset.doc === docId);
+    });
+
+    elements.windowTitle.textContent = `MarkPad — ${meta.title}`;
+    elements.docTitle.textContent = meta.title;
+    elements.docPath.textContent = meta.path;
+    elements.statusDoc.textContent = `当前文档：${meta.title}`;
+
+    const rendered = renderMarkdown(source);
+    elements.previewArticle.innerHTML = rendered.html;
+    renderOutline(rendered.outline);
+    renderSource(source);
+    elements.previewView.scrollTop = 0;
+    state.selectedCommit = 0;
+    renderHistoryList();
+    renderDiff(COMMITS[state.selectedCommit]);
+    setNotice(`已保存：${meta.title}`, 'success');
+    requestAnimationFrame(updateActiveHeadingFromScroll);
+  }
+
+  function updateRestoreDialog() {
+    const commit = COMMITS[state.selectedCommit];
+    const meta = DOC_META[state.doc];
+    elements.modalMessage.innerHTML =
+      `将 <strong>${escapeHtml(meta.title)}</strong> 还原到 <code>${commit.hash}</code>，并创建一个新的还原提交。`;
+  }
+
+  // Event wiring
+  document.querySelectorAll('.seg-btn').forEach((button) => {
+    button.addEventListener('click', () => setMode(button.dataset.mode));
+  });
+
+  document.querySelectorAll('.tree-row.folder').forEach((row) => {
+    row.addEventListener('click', () => {
+      const group = document.querySelector(`.tree-children[data-group="${row.dataset.toggle}"]`);
+      const collapsed = row.classList.toggle('collapsed');
+      row.setAttribute('aria-expanded', String(!collapsed));
+      if (group) group.classList.toggle('collapsed', collapsed);
+    });
+  });
+
+  document.querySelectorAll('.tree-row.file').forEach((row) => {
+    row.addEventListener('click', () => openDocument(row.dataset.doc));
+  });
+
+  elements.commitForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const message = elements.commitInput.value.trim();
+    if (!message) {
+      setNotice('提交信息不能为空', 'warn');
+      elements.commitInput.focus();
+      return;
+    }
+    elements.commitInput.value = '';
+    setNotice(`已提交 ${message}`, 'success');
+  });
+
+  elements.autoSnapshot.addEventListener('change', () => {
+    setNotice(elements.autoSnapshot.checked ? '已开启自动快照' : '已关闭自动快照', 'success');
+  });
+
+  elements.collapseHistory.addEventListener('click', () => {
+    const collapsed = elements.workspace.classList.toggle('history-collapsed');
+    elements.historyPane.classList.toggle('collapsed', collapsed);
+    elements.collapseIcon.style.transform = collapsed ? 'rotate(180deg)' : '';
+    elements.collapseHistory.title = collapsed ? '展开版本历史' : '收起版本历史';
+    elements.collapseHistory.setAttribute('aria-label', elements.collapseHistory.title);
+  });
+
+  elements.restoreBtn.addEventListener('click', () => {
+    updateRestoreDialog();
+    elements.restoreModal.hidden = false;
+  });
+
+  elements.modalCancel.addEventListener('click', () => {
+    elements.restoreModal.hidden = true;
+  });
+
+  elements.modalConfirm.addEventListener('click', () => {
+    const hash = COMMITS[state.selectedCommit].hash;
+    elements.restoreModal.hidden = true;
+    setNotice(`已还原到 ${hash}`, 'success');
+  });
+
+  elements.restoreModal.addEventListener('click', (event) => {
+    if (event.target === elements.restoreModal) elements.restoreModal.hidden = true;
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !elements.restoreModal.hidden) {
+      elements.restoreModal.hidden = true;
+    }
+  });
+
+  let scrollFrame = 0;
+  elements.previewView.addEventListener('scroll', () => {
+    cancelAnimationFrame(scrollFrame);
+    scrollFrame = requestAnimationFrame(updateActiveHeadingFromScroll);
+  });
+
+  // Initial render; ?mode=source|preview|split is supported for previewing states.
+  openDocument('product');
+  const queryMode = new URLSearchParams(location.search).get('mode');
+  setMode(['source', 'preview', 'split'].includes(queryMode) ? queryMode : 'preview');
+})();
+</script>
+</body>
+</html>

@@ -21,82 +21,102 @@ html {
 }
 body {
     margin: 0;
-    padding: 28px 40px 96px;
-    color: #24292f;
+    padding: 34px 46px 64px;
+    color: #303b4c;
     background: #ffffff;
     font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC",
         "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
-    font-size: 16px;
-    line-height: 1.7;
+    font-size: 15px;
+    line-height: 1.85;
     overflow-wrap: break-word;
     -webkit-font-smoothing: antialiased;
+    scrollbar-width: thin;
+    scrollbar-color: #d4dce8 transparent;
 }
 .markpad-content {
-    max-width: 860px;
+    max-width: 710px;
     margin: 0 auto;
 }
+.markpad-content > :first-child {
+    margin-top: 0 !important;
+}
 h1, h2, h3, h4, h5, h6 {
-    margin: 1.6em 0 0.6em;
-    font-weight: 600;
-    line-height: 1.3;
-    scroll-margin-top: 16px;
+    color: #141c29;
+    line-height: 1.35;
+    scroll-margin-top: 20px;
 }
 h1 {
-    margin-top: 0.4em;
-    font-size: 2em;
-    padding-bottom: 0.3em;
-    border-bottom: 1px solid #d8dee4;
+    margin: 0 0 16px;
+    font-size: 30px;
+    line-height: 1.28;
+    font-weight: 720;
+    letter-spacing: -0.022em;
 }
 h2 {
-    font-size: 1.5em;
-    padding-bottom: 0.25em;
-    border-bottom: 1px solid #d8dee4;
+    margin: 32px 0 10px;
+    font-size: 20px;
+    line-height: 1.35;
+    font-weight: 680;
+    letter-spacing: -0.01em;
 }
-h3 { font-size: 1.25em; }
-h4 { font-size: 1.05em; }
-h5 { font-size: 0.95em; }
-h6 { font-size: 0.9em; color: #57606a; }
-p { margin: 0 0 1em; }
+h3 {
+    margin: 23px 0 8px;
+    font-size: 16px;
+    line-height: 1.4;
+    font-weight: 650;
+}
+h4 { margin: 18px 0 6px; font-size: 14.5px; font-weight: 650; }
+h5 { margin: 16px 0 6px; font-size: 13.5px; font-weight: 650; }
+h6 { margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: #586578; }
+p { margin: 11px 0; }
 a {
-    color: #0969da;
+    color: #2f6fed;
     text-decoration: none;
+    border-bottom: 1px solid rgba(47, 111, 237, 0.28);
 }
-a:hover { text-decoration: underline; }
-strong { font-weight: 600; }
-del { color: #57606a; }
+a:hover { border-bottom-color: #2f6fed; }
+strong { color: #1b2432; font-weight: 650; }
+del { color: #8c96a7; }
 hr {
     height: 1px;
-    margin: 2em 0;
+    margin: 26px 0;
     border: 0;
-    background: #d8dee4;
+    background: #e4e8f0;
 }
 blockquote {
-    margin: 0 0 1em;
-    padding: 0.2em 1em;
-    color: #57606a;
-    border-left: 4px solid #d0d7de;
+    margin: 18px 0;
+    padding: 11px 16px;
+    border-left: 3px solid #6c95f5;
+    border-radius: 0 8px 8px 0;
+    background: #f4f7ff;
+    color: #53637b;
 }
+blockquote p { margin: 0; }
 blockquote > :last-child { margin-bottom: 0; }
 code {
-    padding: 0.15em 0.4em;
+    padding: 1px 5px;
+    border: 1px solid #e5eaf2;
+    border-radius: 5px;
+    background: #f5f7fb;
+    color: #354256;
     font-family: "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
-    font-size: 0.88em;
-    background: #f6f8fa;
-    border-radius: 4px;
+    font-size: 0.87em;
 }
 pre {
-    margin: 0 0 1em;
-    padding: 14px 16px;
+    margin: 16px 0;
+    padding: 13px 16px;
     overflow-x: auto;
-    line-height: 1.5;
-    background: #f6f8fa;
-    border: 1px solid #eaeef2;
-    border-radius: 6px;
+    line-height: 1.65;
+    background: #f7f9fc;
+    border: 1px solid #e2e8f1;
+    border-radius: 10px;
 }
 pre code {
     padding: 0;
-    font-size: 0.88em;
+    border: 0;
     background: transparent;
+    color: #334155;
+    font-size: 12.5px;
     border-radius: 0;
     white-space: pre;
 }
@@ -106,10 +126,11 @@ img {
     vertical-align: middle;
 }
 ul, ol {
-    margin: 0 0 1em;
-    padding-left: 2em;
+    margin: 10px 0;
+    padding-left: 22px;
 }
-li { margin: 0.25em 0; }
+li { margin: 6px 0; padding-left: 2px; }
+li::marker { color: #7d97c9; }
 li > ul, li > ol { margin-bottom: 0; }
 li.task-list-item {
     list-style: none;
@@ -123,19 +144,28 @@ table {
     display: block;
     width: max-content;
     max-width: 100%;
-    margin: 0 0 1em;
+    margin: 16px 0;
     overflow-x: auto;
     border-collapse: collapse;
+    font-size: 13.5px;
+    line-height: 1.5;
+    border: 1px solid #e4e8f0;
+    border-radius: 10px;
 }
 th, td {
-    padding: 6px 13px;
-    border: 1px solid #d0d7de;
+    padding: 9px 12px;
+    border: 1px solid #e4e8f0;
 }
 th {
+    padding: 8px 12px;
+    font-size: 12px;
     font-weight: 600;
-    background: #f6f8fa;
+    color: #5a687c;
+    text-align: left;
+    background: #f7f9fc;
 }
-tr:nth-child(2n) td { background: #f6f8fa; }
+td { color: #3d4a5c; }
+tr:nth-child(2n) td { background: #fbfcfe; }
 )css";
 
 // 滚动监听脚本：把当前可见标题 id 回报给宿主（优先 wxWebView 脚本消息通道），
