@@ -92,6 +92,7 @@ public:
     explicit ThemedStatusBar(wxWindow* parent)
         : wxStatusBar(parent, wxID_ANY, wxSTB_DEFAULT_STYLE)
     {
+        SetFieldsCount(3);
         SetBackgroundStyle(wxBG_STYLE_PAINT);
         SetMinHeight(28);
         Bind(wxEVT_PAINT, &ThemedStatusBar::OnPaint, this);
@@ -191,8 +192,6 @@ MainFrame::MainFrame()
     CreateLayout();
     WireModules();
 
-    m_fsWatcher = std::make_unique<wxFileSystemWatcher>();
-    m_fsWatcher->SetOwner(this);
     Bind(wxEVT_FSWATCHER, &MainFrame::OnFileSystemEvent, this);
     Bind(wxEVT_TIMER, &MainFrame::OnFsDebounceTimer, this, kFsDebounceTimerId);
 
@@ -213,7 +212,11 @@ MainFrame::MainFrame()
     m_history->SetAutoSnapshotEnabled(m_config.autoSnapshot);
     m_reader->SetMode(ReaderMode::Preview);
     RefreshChrome();
-    RestoreLastWorkspace();
+    CallAfter([this]() {
+        m_fsWatcher = std::make_unique<wxFileSystemWatcher>();
+        m_fsWatcher->SetOwner(this);
+        RestoreLastWorkspace();
+    });
 }
 
 MainFrame::~MainFrame()
