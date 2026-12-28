@@ -140,6 +140,41 @@ void DrawIcon(wxGraphicsContext& gc, Icon icon, double x, double y, double size,
         m.Move(path, 8.5, 17);
         m.Line(path, 13.5, 17);
         break;
+    case Icon::NewFile:
+        m.Move(path, 14, 3.5);
+        m.Line(path, 7, 3.5);
+        m.Curve(path, 5.9, 3.5, 5, 4.4, 5, 5.5);
+        m.Line(path, 5, 18.5);
+        m.Curve(path, 5, 19.6, 5.9, 20.5, 7, 20.5);
+        m.Line(path, 17, 20.5);
+        m.Curve(path, 18.1, 20.5, 19, 19.6, 19, 18.5);
+        m.Line(path, 19, 8.5);
+        path.CloseSubpath();
+        m.Move(path, 14, 3.5);
+        m.Line(path, 14, 8.5);
+        m.Line(path, 19, 8.5);
+        m.Move(extra, 12, 10.5);
+        m.Line(extra, 12, 16.5);
+        m.Move(extra, 9, 13.5);
+        m.Line(extra, 15, 13.5);
+        break;
+    case Icon::NewFolder:
+        m.Move(path, 3, 7.5);
+        m.Curve(path, 3, 6.4, 3.9, 5.5, 5, 5.5);
+        m.Line(path, 9, 5.5);
+        m.Line(path, 11, 7.5);
+        m.Line(path, 19, 7.5);
+        m.Curve(path, 20.1, 7.5, 21, 8.4, 21, 9.5);
+        m.Line(path, 21, 18);
+        m.Curve(path, 21, 19.1, 20.1, 20, 19, 20);
+        m.Line(path, 5, 20);
+        m.Curve(path, 3.9, 20, 3, 19.1, 3, 18);
+        path.CloseSubpath();
+        m.Move(extra, 12, 10.5);
+        m.Line(extra, 12, 16.5);
+        m.Move(extra, 9, 13.5);
+        m.Line(extra, 15, 13.5);
+        break;
     case Icon::Chevron:
         m.Move(path, 6, 9);
         m.Line(path, 12, 15);

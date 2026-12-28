@@ -8,6 +8,8 @@ namespace markpad::ui {
 enum class Icon {
     Folder,
     File,
+    NewFile,
+    NewFolder,
     Chevron,
     Refresh,
     Code,

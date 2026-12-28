@@ -199,6 +199,34 @@ void TestEmptyWorkspace()
     CHECK(rootOpt->children.empty());
 }
 
+void TestEmptyDirectoriesShown()
+{
+    TempDir temp;
+    temp.CreateDir("ws/empty");
+    temp.CreateDir("ws/parent/child");
+    temp.WriteFile("ws/only-txt/a.txt", "txt");
+    temp.WriteFile("ws/with-md/note.md", "# note");
+
+    const auto rootOpt = ScanWorkspace((temp.path() / "ws").string());
+    CHECK(rootOpt.has_value());
+    if (!rootOpt) {
+        return;
+    }
+    CheckNames(ChildNames(*rootOpt), {"empty", "parent", "with-md"});
+    const WorkspaceEntry* empty = FindChild(*rootOpt, "empty");
+    CHECK(empty != nullptr);
+    if (empty) {
+        CHECK(empty->isDirectory);
+        CHECK(empty->children.empty());
+    }
+    const WorkspaceEntry* parent = FindChild(*rootOpt, "parent");
+    CHECK(parent != nullptr);
+    if (parent) {
+        CheckNames(ChildNames(*parent), {"child"});
+    }
+    CHECK(FindChild(*rootOpt, "only-txt") == nullptr);
+}
+
 void TestInvalidRoots()
 {
     TempDir temp;
@@ -302,6 +330,7 @@ int main()
 {
     TestFilteringAndSorting();
     TestEmptyWorkspace();
+    TestEmptyDirectoriesShown();
     TestInvalidRoots();
     TestSymlinksSkipped();
     TestUnreadableSubdirectorySkipped();

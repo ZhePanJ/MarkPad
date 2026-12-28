@@ -72,6 +72,10 @@ void TestHeadingsAndOutline()
     CheckOutline(result.outline, 1, 2, "快速开始", "快速开始");
     CheckOutline(result.outline, 2, 2, "Hello World", "hello-world-1");
     CheckOutline(result.outline, 3, 3, "Sub em code", "sub-em-code");
+    CHECK_EQ(result.outline[0].line, 0);
+    CHECK_EQ(result.outline[1].line, 1);
+    CHECK_EQ(result.outline[2].line, 2);
+    CHECK_EQ(result.outline[3].line, 3);
 
     CHECK_EQ(Render("## Title ##"), std::string("<h2 id=\"title\">Title</h2>\n"));
     CHECK_EQ(Render("# C#"), std::string("<h1 id=\"c\">C#</h1>\n"));
@@ -89,6 +93,30 @@ void TestHeadingsAndOutline()
     CheckOutline(collisions.outline, 2, 1, "foo", "foo-2");
 
     CHECK_EQ(Render("#not a heading"), std::string("<p>#not a heading</p>\n"));
+}
+
+void TestHeadingSourceLines()
+{
+    RenderResult result = RenderMarkdown(
+        "intro\n"
+        "\n"
+        "# Top\n"
+        "text\n"
+        "> ## Quoted\n"
+        "> body\n"
+        "\n"
+        "- item\n"
+        "  ### Nested\n"
+        "# Top\n");
+    CHECK_EQ(result.outline.size(), static_cast<size_t>(4));
+    CheckOutline(result.outline, 0, 1, "Top", "top");
+    CHECK_EQ(result.outline[0].line, 2);
+    CheckOutline(result.outline, 1, 2, "Quoted", "quoted");
+    CHECK_EQ(result.outline[1].line, 4);
+    CheckOutline(result.outline, 2, 3, "Nested", "nested");
+    CHECK_EQ(result.outline[2].line, 8);
+    CheckOutline(result.outline, 3, 1, "Top", "top-1");
+    CHECK_EQ(result.outline[3].line, 9);
 }
 
 void TestParagraphsAndBreaks()
@@ -270,6 +298,7 @@ int main()
     TestEmptyInput();
     TestSlugify();
     TestHeadingsAndOutline();
+    TestHeadingSourceLines();
     TestParagraphsAndBreaks();
     TestFencedCode();
     TestBlockQuote();

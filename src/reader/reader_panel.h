@@ -27,6 +27,8 @@ enum class ReaderMode { Source, Preview, Split };
 
 class ReaderPanel : public wxPanel {
 public:
+    enum class ExternalReloadResult { NoChange, Reloaded, UnsavedLocalEdits, ReadFailed };
+
     explicit ReaderPanel(wxWindow* parent);
     ~ReaderPanel() override;
 
@@ -35,11 +37,12 @@ public:
     bool CloseDocument();                 // 同上；成功后回到空状态并触发 onDocumentOpened("")
     bool Save();                          // 无文档或未修改返回 true；失败弹错误返回 false
     void ReloadFromDisk();                // 丢弃未保存修改并重载（调用方保证已确认）
+    ExternalReloadResult ReloadIfChangedFromDisk(); // 外部变更时静默重载；未保存修改不被覆盖
     bool HasUnsavedChanges() const;
     std::string CurrentPath() const;      // 无文档返回 ""
     void SetMode(ReaderMode mode);
     ReaderMode GetMode() const;
-    void ScrollToHeading(const std::string& id); // Source 模式下先切到预览并重渲染
+    void ScrollToHeading(const std::string& id); // Source 模式定位源码标题行，其余模式滚动预览
     void SetWorkspaceRoot(const std::string& root); // 用于文档栏显示相对路径
 
     // 由 app-shell 在构造后一次性接线
@@ -58,6 +61,7 @@ private:
                   wxString& errorMessage) const;
     void SetEditorText(const std::string& lfContent);
     std::string EditorContent() const;
+    void ApplyLoadedContent(const std::string& normalized, const std::string& lineEnding);
     void SetPreviewHtml(const std::string& bodyHtml);
     void RenderPreviewAndOutline(bool updatePreview);
     void UpdateDirty(bool dirty);
@@ -87,6 +91,9 @@ private:
     std::string m_currentPath;
     std::string m_workspaceRoot;
     std::string m_lineEnding = "\n";
+    std::string m_lastDiskContent;
+    std::string m_reportedExternalContent;
+    bool m_hasReportedExternalContent = false;
     std::string m_activeHeadingId;
     std::string m_pendingScrollId;
     bool m_dirty = false;

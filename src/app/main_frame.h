@@ -1,8 +1,11 @@
 #pragma once
 
+#include <memory>
 #include <string>
 
 #include <wx/frame.h>
+#include <wx/fswatcher.h>
+#include <wx/timer.h>
 
 #include "app/config_store.h"
 
@@ -10,6 +13,7 @@ class wxCloseEvent;
 class wxCommandEvent;
 class wxMenu;
 class wxSplitterWindow;
+class wxTimerEvent;
 
 namespace markpad {
 
@@ -22,7 +26,7 @@ class ThemedStatusBar;
 class MainFrame : public wxFrame {
 public:
     MainFrame();
-    ~MainFrame() override = default;
+    ~MainFrame() override;
 
 private:
     void BuildMenu();
@@ -38,6 +42,10 @@ private:
     void SetNotice(const std::string& text);
     void SetStatusField(int field, const wxString& text);
     void SyncGitStatus();
+    void WatchWorkspace(const std::string& root);
+    void ScheduleExternalRefresh();
+    void OnFileSystemEvent(wxFileSystemWatcherEvent& event);
+    void OnFsDebounceTimer(wxTimerEvent& event);
     void OpenWorkspacePath(const std::string& path);
     void CaptureLayoutIntoConfig();
     void WriteConfig(bool captureLayout);
@@ -66,6 +74,10 @@ private:
     OutlinePanel* m_outline = nullptr;
     HistoryPanel* m_history = nullptr;
     ThemedStatusBar* m_statusBar = nullptr;
+    std::unique_ptr<wxFileSystemWatcher> m_fsWatcher;
+    wxTimer m_fsDebounceTimer;
+    std::string m_watchedRoot;
+    bool m_pendingHistoryRefresh = false;
 };
 
 }  // namespace markpad

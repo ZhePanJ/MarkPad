@@ -13,6 +13,7 @@
 #include <wx/dirdlg.h>
 #include <wx/display.h>
 #include <wx/filename.h>
+#include <wx/fswatcher.h>
 #include <wx/menu.h>
 #include <wx/msgdlg.h>
 #include <wx/sizer.h>
@@ -43,6 +44,8 @@ constexpr int ID_ModeSplit = wxID_HIGHEST + 205;
 constexpr int ID_About = wxID_HIGHEST + 206;
 constexpr int ID_ToggleAutoSnapshot = wxID_HIGHEST + 207;
 constexpr int ID_ToggleHistoryVisible = wxID_HIGHEST + 208;
+constexpr int kFsDebounceTimerId = wxID_HIGHEST + 300;
+constexpr int kFsDebounceMs = 300;
 
 constexpr int kMinFrameWidth = 600;
 constexpr int kMinFrameHeight = 400;
@@ -173,6 +176,7 @@ private:
 MainFrame::MainFrame()
     : wxFrame(nullptr, wxID_ANY, wxString("MarkPad"), wxDefaultPosition, wxDefaultSize)
     , m_configStore(ConfigFilePath())
+    , m_fsDebounceTimer(this, kFsDebounceTimerId)
 {
     m_config = m_configStore.Load();
     ValidateStartupConfig();
@@ -186,6 +190,11 @@ MainFrame::MainFrame()
 
     CreateLayout();
     WireModules();
+
+    m_fsWatcher = std::make_unique<wxFileSystemWatcher>();
+    m_fsWatcher->SetOwner(this);
+    Bind(wxEVT_FSWATCHER, &MainFrame::OnFileSystemEvent, this);
+    Bind(wxEVT_TIMER, &MainFrame::OnFsDebounceTimer, this, kFsDebounceTimerId);
 
     Bind(wxEVT_MENU, &MainFrame::OnOpenFolder, this, ID_OpenFolder);
     Bind(wxEVT_MENU, &MainFrame::OnRefreshFolder, this, ID_RefreshFolder);
@@ -205,6 +214,16 @@ MainFrame::MainFrame()
     m_reader->SetMode(ReaderMode::Preview);
     RefreshChrome();
     RestoreLastWorkspace();
+}
+
+MainFrame::~MainFrame()
+{
+    m_fsDebounceTimer.Stop();
+    if (m_fsWatcher) {
+        m_fsWatcher->SetOwner(nullptr);
+        m_fsWatcher->RemoveAll();
+        m_fsWatcher.reset();
+    }
 }
 
 void MainFrame::BuildMenu()
@@ -290,6 +309,9 @@ void MainFrame::WireModules()
             m_fileTree->SetActiveFile(m_reader->CurrentPath());
         }
     };
+    m_fileTree->onStatusMessage = [this](const std::string& text) {
+        SetNotice(text);
+    };
 
     m_reader->onDocumentOpened = [this](const std::string& path) {
         if (path.empty()) {
@@ -372,6 +394,7 @@ void MainFrame::RestoreLastWorkspace()
     }
     m_config.lastWorkspace = m_fileTree->WorkspaceRoot();
     m_reader->SetWorkspaceRoot(m_config.lastWorkspace);
+    WatchWorkspace(m_config.lastWorkspace);
     SetNotice("已打开工作区：" + m_config.lastWorkspace);
     m_history->SetWorkspace(m_config.lastWorkspace);
     SyncGitStatus();
@@ -548,6 +571,84 @@ void MainFrame::SyncGitStatus()
     m_fileTree->SetGitStatus(m_history->IsRepositoryReady(), m_history->CurrentBranch());
 }
 
+void MainFrame::WatchWorkspace(const std::string& root)
+{
+    if (!m_fsWatcher) {
+        return;
+    }
+    m_fsDebounceTimer.Stop();
+    m_fsWatcher->RemoveAll();
+    m_watchedRoot.clear();
+    m_pendingHistoryRefresh = false;
+    if (root.empty()) {
+        return;
+    }
+    const wxString rootPath = wxString::FromUTF8(root.data(), root.size());
+    const int events = wxFSW_EVENT_CREATE | wxFSW_EVENT_DELETE | wxFSW_EVENT_RENAME |
+                       wxFSW_EVENT_MODIFY | wxFSW_EVENT_WARNING;
+    if (m_fsWatcher->AddTree(wxFileName(rootPath), events)) {
+        m_watchedRoot = root;
+    }
+}
+
+void MainFrame::ScheduleExternalRefresh()
+{
+    if (!m_watchedRoot.empty()) {
+        m_fsDebounceTimer.StartOnce(kFsDebounceMs);
+    }
+}
+
+void MainFrame::OnFileSystemEvent(wxFileSystemWatcherEvent& event)
+{
+    if (event.IsError()) {
+        if (event.GetWarningType() == wxFSW_WARNING_OVERFLOW) {
+            ScheduleExternalRefresh();
+        }
+        return;
+    }
+    if (!m_watchedRoot.empty()) {
+        const std::string gitDir = m_watchedRoot + "/.git";
+        const std::string path = event.GetPath().GetFullPath().utf8_string();
+        const std::string newPath = event.GetNewPath().GetFullPath().utf8_string();
+        const auto isGitMetadata = [&gitDir](const std::string& value) {
+            return value == gitDir || value.compare(0, gitDir.size() + 1, gitDir + "/") == 0;
+        };
+        if (isGitMetadata(path) || isGitMetadata(newPath)) {
+            m_pendingHistoryRefresh = true;
+        }
+    }
+    ScheduleExternalRefresh();
+}
+
+void MainFrame::OnFsDebounceTimer(wxTimerEvent&)
+{
+    if (!m_fileTree || !m_reader || !m_history || m_fileTree->WorkspaceRoot().empty()) {
+        return;
+    }
+    const bool treeChanged = m_fileTree->RefreshFromExternalChange();
+    const ReaderPanel::ExternalReloadResult docResult =
+        m_reader->ReloadIfChangedFromDisk();
+    const bool docChanged = docResult != ReaderPanel::ExternalReloadResult::NoChange;
+    const bool refreshHistory = treeChanged || docChanged || m_pendingHistoryRefresh;
+    m_pendingHistoryRefresh = false;
+    if (refreshHistory) {
+        m_history->Refresh();
+        SyncGitStatus();
+    }
+
+    if (docResult == ReaderPanel::ExternalReloadResult::Reloaded) {
+        SetNotice("检测到外部修改，已自动刷新：" + FileDisplayName(m_reader->CurrentPath()));
+        RefreshChrome();
+    } else if (docResult == ReaderPanel::ExternalReloadResult::UnsavedLocalEdits) {
+        SetNotice("文档已被外部修改，已保留未保存的编辑");
+    } else if (docResult == ReaderPanel::ExternalReloadResult::ReadFailed) {
+        SetNotice("当前文档已被删除或无法从磁盘读取");
+    } else if (treeChanged) {
+        SetNotice("检测到外部文件变更，目录已刷新");
+        RefreshChrome();
+    }
+}
+
 void MainFrame::OpenWorkspacePath(const std::string& path)
 {
     if (!m_reader->CloseDocument()) {
@@ -559,6 +660,7 @@ void MainFrame::OpenWorkspacePath(const std::string& path)
     }
     m_config.lastWorkspace = m_fileTree->WorkspaceRoot();
     m_reader->SetWorkspaceRoot(m_config.lastWorkspace);
+    WatchWorkspace(m_config.lastWorkspace);
     WriteConfig(false);
     SetNotice("已打开工作区：" + m_config.lastWorkspace);
     m_history->SetWorkspace(m_config.lastWorkspace);
@@ -686,7 +788,18 @@ void MainFrame::OnRefreshFolder(wxCommandEvent&)
         return;
     }
     m_fileTree->Refresh();
-    SetNotice("目录已刷新");
+    const ReaderPanel::ExternalReloadResult docResult =
+        m_reader->ReloadIfChangedFromDisk();
+    if (docResult == ReaderPanel::ExternalReloadResult::Reloaded) {
+        m_history->Refresh();
+        SetNotice("目录与文档已刷新");
+    } else if (docResult == ReaderPanel::ExternalReloadResult::UnsavedLocalEdits) {
+        SetNotice("目录已刷新；当前文档有未保存的修改，未载入外部变更");
+    } else if (docResult == ReaderPanel::ExternalReloadResult::ReadFailed) {
+        SetNotice("目录已刷新；当前文档已被删除或无法从磁盘读取");
+    } else {
+        SetNotice("目录已刷新");
+    }
     RefreshChrome();
 }
 

@@ -15,6 +15,7 @@ struct Heading {
     int level = 0;       // 1..6
     std::string text;    // 纯文本标题（行内标记已去除）
     std::string id;      // 唯一 slug，用作预览中的锚点 id
+    int line = 0;        // 原文起始行（0-based，嵌套块中的标题也映射到原文行）
 };
 
 struct RenderResult {
@@ -59,6 +60,7 @@ std::string Slugify(std::string_view text);
 - 图片 URL 仅允许 `http:`、`https:`、`data:image/`、相对路径；其他 scheme 降级为纯文本 alt。
 - 标题 slug：ASCII 转小写；保留 ASCII 字母/数字、`-`、`_` 与非 ASCII 字符（中文原样保留）；空白折叠为单个 `-`；去掉首尾 `-`；结果为空时用 `section`；重复 slug 依次追加 `-1`、`-2`…
 - `Heading::text` 是去除行内标记后的纯文本（如 `## A *b*` → `A b`）。
+- `Heading::line` 是标题在原始输入中的 0-based 起始行号；位于引用或列表项内的标题也映射到原文行号。
 
 ## Commands
 
@@ -99,6 +101,7 @@ struct Heading {
     int level = 0;
     std::string text;
     std::string id;
+    int line = 0;
 };
 
 // 保留中文，空白折叠为 '-'；重复 slug 由 RenderMarkdown 追加数字后缀。
@@ -116,7 +119,7 @@ std::string Slugify(std::string_view text);
 
 - 框架：`tests/test_util.h` 提供极简断言宏（`CHECK` / `CHECK_EQ`），每个测试是可执行文件并由 CTest 注册；不引入外部测试库。
 - 位置：`tests/test_markdown.cpp`。
-- 覆盖：每种语法结构至少一个用例；嵌套列表、表格对齐、任务列表、围栏代码语言类、转义与危险 URL scheme、raw HTML 被转义、中文标题 slug、重复标题去重、大纲与标题顺序一致、畸形/空输入不崩溃。
+- 覆盖：每种语法结构至少一个用例；嵌套列表、表格对齐、任务列表、围栏代码语言类、转义与危险 URL scheme、raw HTML 被转义、中文标题 slug、重复标题去重、大纲与标题顺序一致、标题原文行号（含引用/列表内标题）、畸形/空输入不崩溃。
 - 覆盖要求：本模块全部成功标准由单元测试覆盖；无 UI 层级。
 
 ## Boundaries

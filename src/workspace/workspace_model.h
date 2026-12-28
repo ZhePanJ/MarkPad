@@ -13,7 +13,7 @@ struct WorkspaceEntry {
     std::vector<WorkspaceEntry> children;  // 仅目录有子项
 };
 
-// 扫描 rootDir 下的 Markdown 文件与包含 Markdown 的目录。
+// 扫描 rootDir 下的 Markdown 文件，以及包含 Markdown 或为空白的目录。
 // rootDir 不存在或不是目录返回 std::nullopt。
 std::optional<WorkspaceEntry> ScanWorkspace(const std::string& rootDir);
 

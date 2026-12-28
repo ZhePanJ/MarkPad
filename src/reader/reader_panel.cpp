@@ -476,6 +476,9 @@ bool ReaderPanel::OpenDocument(const std::string& path)
     m_renderTimer.Stop();
     m_currentPath = path;
     m_lineEnding = lineEnding;
+    m_lastDiskContent = normalized;
+    m_reportedExternalContent.clear();
+    m_hasReportedExternalContent = false;
 
     SetEditorText(normalized);
 
@@ -538,6 +541,9 @@ bool ReaderPanel::CloseDocument()
 
     m_currentPath.clear();
     m_lineEnding = "\n";
+    m_lastDiskContent.clear();
+    m_reportedExternalContent.clear();
+    m_hasReportedExternalContent = false;
     m_dirty = false;
     m_previewDirty = false;
     const bool hadActiveHeading = !m_activeHeadingId.empty();
@@ -584,6 +590,9 @@ bool ReaderPanel::Save()
     m_editor->SetSavePoint();
     m_loading = false;
     m_dirty = false;
+    m_lastDiskContent = lfContent;
+    m_reportedExternalContent.clear();
+    m_hasReportedExternalContent = false;
 
     RenderResult rendered = RenderMarkdown(lfContent);
     SetPreviewHtml(rendered.html);
@@ -602,6 +611,28 @@ bool ReaderPanel::Save()
     return true;
 }
 
+void ReaderPanel::ApplyLoadedContent(const std::string& normalized,
+                                     const std::string& lineEnding)
+{
+    m_renderTimer.Stop();
+    m_lineEnding = lineEnding;
+    SetEditorText(normalized);
+
+    RenderResult rendered = RenderMarkdown(normalized);
+    SetPreviewHtml(rendered.html);
+    m_previewDirty = false;
+    m_dirty = false;
+    m_lastDiskContent = normalized;
+    m_reportedExternalContent.clear();
+    m_hasReportedExternalContent = false;
+    UpdateModeLayout();
+    RefreshDocBar();
+
+    if (onOutlineChanged) {
+        onOutlineChanged(rendered.outline);
+    }
+}
+
 void ReaderPanel::ReloadFromDisk()
 {
     if (m_currentPath.empty()) {
@@ -616,25 +647,41 @@ void ReaderPanel::ReloadFromDisk()
         return;
     }
 
-    m_renderTimer.Stop();
-    m_lineEnding = lineEnding;
-    SetEditorText(normalized);
-
-    RenderResult rendered = RenderMarkdown(normalized);
-    SetPreviewHtml(rendered.html);
-    m_previewDirty = false;
-
     const bool wasDirty = m_dirty;
-    m_dirty = false;
-    UpdateModeLayout();
-    RefreshDocBar();
-
+    ApplyLoadedContent(normalized, lineEnding);
     if (wasDirty && onDirtyChanged) {
         onDirtyChanged(false);
     }
-    if (onOutlineChanged) {
-        onOutlineChanged(rendered.outline);
+}
+
+ReaderPanel::ExternalReloadResult ReaderPanel::ReloadIfChangedFromDisk()
+{
+    if (m_currentPath.empty()) {
+        return ExternalReloadResult::NoChange;
     }
+    std::string normalized;
+    std::string lineEnding;
+    wxString errorMessage;
+    if (!LoadFile(m_currentPath, normalized, lineEnding, errorMessage)) {
+        return ExternalReloadResult::ReadFailed;
+    }
+    if (normalized == m_lastDiskContent) {
+        m_lineEnding = lineEnding;
+        m_reportedExternalContent.clear();
+        m_hasReportedExternalContent = false;
+        return ExternalReloadResult::NoChange;
+    }
+    if (m_dirty) {
+        if (m_hasReportedExternalContent && normalized == m_reportedExternalContent) {
+            return ExternalReloadResult::NoChange;
+        }
+        m_reportedExternalContent = normalized;
+        m_hasReportedExternalContent = true;
+        return ExternalReloadResult::UnsavedLocalEdits;
+    }
+
+    ApplyLoadedContent(normalized, lineEnding);
+    return ExternalReloadResult::Reloaded;
 }
 
 bool ReaderPanel::HasUnsavedChanges() const
@@ -724,10 +771,21 @@ void ReaderPanel::ScrollToHeading(const std::string& id)
     if (id.empty() || m_currentPath.empty()) {
         return;
     }
-    const bool needRender = m_previewDirty;
     if (m_mode == ReaderMode::Source) {
-        SetMode(ReaderMode::Preview);
-    } else if (needRender) {
+        const RenderResult rendered = RenderMarkdown(NormalizeLineEndings(EditorContent()));
+        const auto found = std::find_if(
+            rendered.outline.begin(), rendered.outline.end(),
+            [&id](const Heading& heading) { return heading.id == id; });
+        if (found == rendered.outline.end()) {
+            return;
+        }
+        m_pendingScrollId.clear();
+        m_editor->GotoLine(std::max(0, found->line));
+        UpdateActiveHeading(id);
+        return;
+    }
+    const bool needRender = m_previewDirty;
+    if (needRender) {
         m_renderTimer.Stop();
         RenderPreviewAndOutline(true);
     }

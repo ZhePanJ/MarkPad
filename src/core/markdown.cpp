@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <numeric>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -384,7 +385,8 @@ struct ParseContext {
     SlugState slugs;
 };
 
-std::string ParseBlocks(const std::vector<std::string>& lines, ParseContext& ctx,
+std::string ParseBlocks(const std::vector<std::string>& lines,
+                        const std::vector<int>& sourceLines, ParseContext& ctx,
                         bool tightParagraphs);
 
 std::vector<std::string> SplitTableRow(std::string_view line)
@@ -538,8 +540,8 @@ bool IsTaskMarker(const std::string& line, bool* checked, std::string* rest)
     return true;
 }
 
-bool ParseList(const std::vector<std::string>& lines, size_t& i, ParseContext& ctx,
-               std::string& out)
+bool ParseList(const std::vector<std::string>& lines, const std::vector<int>& sourceLines,
+               size_t& i, ParseContext& ctx, std::string& out)
 {
     ListMarkerInfo base;
     if (!TryListMarker(lines[i], &base)) {
@@ -548,7 +550,9 @@ bool ParseList(const std::vector<std::string>& lines, size_t& i, ParseContext& c
     struct RawItem {
         int contentIndent = 0;
         std::string firstLine;
+        int firstSourceLine = 0;
         std::vector<std::string> continuation;
+        std::vector<int> continuationSourceLines;
     };
     std::vector<RawItem> items;
     bool pendingBlank = false;
@@ -558,6 +562,7 @@ bool ParseList(const std::vector<std::string>& lines, size_t& i, ParseContext& c
         if (IsBlank(line)) {
             if (!items.empty()) {
                 items.back().continuation.emplace_back();
+                items.back().continuationSourceLines.push_back(sourceLines[i]);
             }
             pendingBlank = true;
             ++i;
@@ -573,6 +578,7 @@ bool ParseList(const std::vector<std::string>& lines, size_t& i, ParseContext& c
             RawItem item;
             item.contentIndent = marker.contentIndent;
             item.firstLine = marker.content;
+            item.firstSourceLine = sourceLines[i];
             items.push_back(std::move(item));
             pendingBlank = false;
             ++i;
@@ -584,12 +590,14 @@ bool ParseList(const std::vector<std::string>& lines, size_t& i, ParseContext& c
             }
             items.back().continuation.emplace_back(
                 std::string(StripIndent(line, base.indent)));
+            items.back().continuationSourceLines.push_back(sourceLines[i]);
             pendingBlank = false;
             ++i;
             continue;
         }
         items.back().continuation.emplace_back(
             std::string(StripIndent(line, items.back().contentIndent)));
+        items.back().continuationSourceLines.push_back(sourceLines[i]);
         pendingBlank = false;
         ++i;
     }
@@ -598,6 +606,7 @@ bool ParseList(const std::vector<std::string>& lines, size_t& i, ParseContext& c
     for (auto& raw : items) {
         while (!raw.continuation.empty() && IsBlank(raw.continuation.back())) {
             raw.continuation.pop_back();
+            raw.continuationSourceLines.pop_back();
         }
         bool isTask = false;
         bool checked = false;
@@ -609,10 +618,13 @@ bool ParseList(const std::vector<std::string>& lines, size_t& i, ParseContext& c
         }
         std::vector<std::string> itemLines;
         itemLines.push_back(first);
-        for (const auto& cl : raw.continuation) {
-            itemLines.push_back(cl);
+        std::vector<int> itemSourceLines;
+        itemSourceLines.push_back(raw.firstSourceLine);
+        for (size_t k = 0; k < raw.continuation.size(); ++k) {
+            itemLines.push_back(raw.continuation[k]);
+            itemSourceLines.push_back(raw.continuationSourceLines[k]);
         }
-        std::string inner = ParseBlocks(itemLines, ctx, true);
+        std::string inner = ParseBlocks(itemLines, itemSourceLines, ctx, true);
         while (!inner.empty() && inner.back() == '\n') {
             inner.pop_back();
         }
@@ -639,7 +651,8 @@ bool ParseList(const std::vector<std::string>& lines, size_t& i, ParseContext& c
     return true;
 }
 
-std::string ParseBlocks(const std::vector<std::string>& lines, ParseContext& ctx,
+std::string ParseBlocks(const std::vector<std::string>& lines,
+                        const std::vector<int>& sourceLines, ParseContext& ctx,
                         bool tightParagraphs)
 {
     std::string out;
@@ -683,7 +696,7 @@ std::string ParseBlocks(const std::vector<std::string>& lines, ParseContext& ctx
             std::string html = RenderInline(headingContent);
             std::string tag = "h" + std::to_string(level);
             out += "<" + tag + " id=\"" + EscapeHtml(slug) + "\">" + html + "</" + tag + ">\n";
-            ctx.outline.push_back(Heading{level, plain, slug});
+            ctx.outline.push_back(Heading{level, plain, slug, sourceLines[i]});
             ++i;
             continue;
         }
@@ -695,13 +708,15 @@ std::string ParseBlocks(const std::vector<std::string>& lines, ParseContext& ctx
         std::string quoteLine;
         if (TryBlockQuoteLine(lines[i], &quoteLine)) {
             std::vector<std::string> innerLines;
+            std::vector<int> innerSourceLines;
             size_t j = i;
             std::string stripped;
             while (j < n && TryBlockQuoteLine(lines[j], &stripped)) {
                 innerLines.push_back(stripped);
+                innerSourceLines.push_back(sourceLines[j]);
                 ++j;
             }
-            std::string inner = ParseBlocks(innerLines, ctx, false);
+            std::string inner = ParseBlocks(innerLines, innerSourceLines, ctx, false);
             out += "<blockquote>\n";
             out += inner;
             out += "</blockquote>\n";
@@ -711,7 +726,7 @@ std::string ParseBlocks(const std::vector<std::string>& lines, ParseContext& ctx
         ListMarkerInfo listMarker;
         if (TryListMarker(lines[i], &listMarker)) {
             size_t before = i;
-            if (ParseList(lines, i, ctx, out)) {
+            if (ParseList(lines, sourceLines, i, ctx, out)) {
                 if (i == before) {
                     ++i;
                 }
@@ -800,8 +815,10 @@ RenderResult RenderMarkdown(std::string_view markdown)
 {
     ParseContext ctx;
     std::vector<std::string> lines = SplitLines(markdown);
+    std::vector<int> sourceLines(lines.size());
+    std::iota(sourceLines.begin(), sourceLines.end(), 0);
     RenderResult result;
-    result.html = ParseBlocks(lines, ctx, false);
+    result.html = ParseBlocks(lines, sourceLines, ctx, false);
     result.outline = std::move(ctx.outline);
     return result;
 }

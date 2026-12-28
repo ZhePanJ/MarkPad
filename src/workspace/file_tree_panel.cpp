@@ -1,10 +1,16 @@
 #include "workspace/file_tree_panel.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cerrno>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <system_error>
 #include <utility>
+
+#include <fcntl.h>
+#include <unistd.h>
 
 #include <wx/dcbuffer.h>
 #include <wx/dcgraph.h>
@@ -12,6 +18,7 @@
 #include <wx/scrolwin.h>
 #include <wx/sizer.h>
 #include <wx/string.h>
+#include <wx/textdlg.h>
 
 #include "ui/controls.h"
 #include "ui/icons.h"
@@ -83,10 +90,112 @@ void CollectExistingDirectories(const WorkspaceEntry& entry, std::set<std::strin
     }
 }
 
+bool SameWorkspaceEntry(const WorkspaceEntry& left, const WorkspaceEntry& right)
+{
+    if (left.name != right.name || left.path != right.path ||
+        left.isDirectory != right.isDirectory ||
+        left.children.size() != right.children.size()) {
+        return false;
+    }
+    for (size_t i = 0; i < left.children.size(); ++i) {
+        if (!SameWorkspaceEntry(left.children[i], right.children[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void ShowScanError(wxWindow* parent, const std::string& rootDir)
 {
     wxMessageBox(wxString::FromUTF8("无法打开工作区：\n" + rootDir),
                  wxString::FromUTF8("MarkPad"), wxOK | wxICON_ERROR, parent);
+}
+
+void ShowTreeMessage(wxWindow* parent, const std::string& message)
+{
+    wxMessageBox(wxString::FromUTF8(message), wxString::FromUTF8("MarkPad"),
+                 wxOK | wxICON_WARNING, parent);
+}
+
+std::string LowerAscii(std::string value)
+{
+    std::transform(value.begin(), value.end(), value.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    return value;
+}
+
+bool ValidateEntryName(const std::string& name, std::string& error)
+{
+    if (name.empty()) {
+        error = "名称不能为空";
+        return false;
+    }
+    if (name == "." || name == ".." || name.front() == '.') {
+        error = "名称不能以 . 开头";
+        return false;
+    }
+    for (unsigned char ch : name) {
+        if (ch == '/' || ch == '\\' || ch == ':') {
+            error = "名称不能包含 /、\\ 或 :";
+            return false;
+        }
+        if (ch < 0x20 || ch == 0x7f) {
+            error = "名称包含非法字符";
+            return false;
+        }
+    }
+    return true;
+}
+
+bool NormalizeMarkdownName(const std::string& input, std::string& fileName, std::string& error)
+{
+    const std::string extension = LowerAscii(fs::u8path(input).extension().u8string());
+    if (extension.empty()) {
+        fileName = input + ".md";
+        return true;
+    }
+    if (extension == ".md" || extension == ".markdown") {
+        fileName = input;
+        return true;
+    }
+    error = "Markdown 文件扩展名请使用 .md 或 .markdown";
+    return false;
+}
+
+bool PromptForName(wxWindow* parent, const std::string& message, const std::string& hint,
+                   std::string& name)
+{
+    wxTextEntryDialog dialog(parent, wxString::FromUTF8(message), "MarkPad");
+    if (!hint.empty()) {
+        dialog.SetHint(wxString::FromUTF8(hint));
+    }
+    if (wxWindow* okButton = dialog.FindWindow(wxID_OK)) {
+        okButton->SetLabel(wxString::FromUTF8("创建"));
+    }
+    if (wxWindow* cancelButton = dialog.FindWindow(wxID_CANCEL)) {
+        cancelButton->SetLabel(wxString::FromUTF8("取消"));
+    }
+    if (dialog.ShowModal() != wxID_OK) {
+        return false;
+    }
+    wxString value = dialog.GetValue();
+    value.Trim(true);
+    value.Trim(false);
+    name = value.utf8_string();
+    return true;
+}
+
+std::string TargetDisplayLabel(const std::string& root, const std::string& target)
+{
+    if (target.empty() || target == root) {
+        return "工作区根目录";
+    }
+    std::error_code ec;
+    const fs::path relative = fs::relative(fs::u8path(target), fs::u8path(root), ec);
+    if (ec || relative.empty() || relative == fs::path(".")) {
+        return "工作区根目录";
+    }
+    return "目录 " + relative.u8string();
 }
 
 void DrawBrandMark(wxGraphicsContext& gc, wxDC& dc, double x, double y, double size)
@@ -124,10 +233,12 @@ public:
         Bind(wxEVT_LEFT_DCLICK, &FileTreeView::OnLeftDown, this);
     }
 
-    void SetRows(std::vector<FileTreeRow> rows, const std::string& activePath)
+    void SetRows(std::vector<FileTreeRow> rows, const std::string& activePath,
+                 const std::string& targetPath)
     {
         m_rows = std::move(rows);
         m_activePath = activePath;
+        m_targetPath = targetPath;
         m_hoverIndex = -1;
         UpdateVirtualSize();
         Refresh();
@@ -263,8 +374,11 @@ private:
             }
 
             if (row.isDirectory) {
+                const bool target = !m_targetPath.empty() && row.path == m_targetPath;
                 if (hovered) {
                     ui::FillRounded(gc, x, y, w, h, 7.0, ui::SurfaceHover);
+                } else if (target) {
+                    ui::FillRounded(gc, x, y, w, h, 7.0, ui::SurfaceSoft);
                 }
                 const double iconY = y + (h - 12.0) / 2.0;
                 if (!row.expanded) {
@@ -284,7 +398,7 @@ private:
 
                 const double folderX = x + 9.0 + 12.0 + 6.0;
                 ui::DrawIcon(gc, ui::Icon::Folder, folderX, y + (h - 16.0) / 2.0, 16.0,
-                             wxColour(0x83, 0x96, 0xB0), 1.65);
+                             target ? ui::Accent : wxColour(0x83, 0x96, 0xB0), 1.65);
 
                 const wxString count = wxString::Format("%d", row.fileCount);
                 const double countWidth = ui::TextWidth(dc, count, countFont);
@@ -293,7 +407,7 @@ private:
                 ui::DrawText(dc, wxString::FromUTF8(row.name), labelX, y, labelWidth, h,
                              folderFont, wxColour(0x46, 0x54, 0x69), wxALIGN_LEFT, true);
                 ui::DrawText(dc, count, x + w - countWidth - 9.0, y, countWidth, h, countFont,
-                             wxColour(0xA0, 0xAB, 0xBA));
+                             target ? ui::Accent : wxColour(0xA0, 0xAB, 0xBA));
                 continue;
             }
 
@@ -317,6 +431,7 @@ private:
 
     std::vector<FileTreeRow> m_rows;
     std::string m_activePath;
+    std::string m_targetPath;
     int m_hoverIndex = -1;
 };
 
@@ -346,23 +461,42 @@ FileTreePanel::FileTreePanel(wxWindow* parent)
     m_header->SetSizer(headerSizer);
 
     m_workspaceRow = new ui::PaintPanel(this, 36, ui::SidebarBg);
+    m_workspaceRow->SetToolTip(wxString::FromUTF8("点击选择工作区根目录作为新建位置"));
+    m_workspaceRow->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& event) {
+        if (m_workspace && !m_workspaceRoot.empty()) {
+            const std::string rootKey = NormalizePath(m_workspaceRoot);
+            if (m_targetDir != rootKey) {
+                SetTargetDirectory(m_workspaceRoot);
+                RebuildRows();
+            }
+        }
+        event.Skip();
+    });
     m_workspaceRow->SetPaintFunction([this](wxGCDC& dc, wxGraphicsContext& gc,
                                             const wxSize& size) {
         const double cy = size.y / 2.0;
-        ui::DrawIcon(gc, ui::Icon::Folder, 16.0, cy - 7.0, 14.0, wxColour(0x7B, 0x8A, 0xA1),
-                     1.65);
+        const bool rootTarget =
+            !m_workspaceRoot.empty() && m_targetDir == m_workspaceRoot;
+        ui::DrawIcon(gc, ui::Icon::Folder, 16.0, cy - 7.0, 14.0,
+                     rootTarget ? ui::Accent : wxColour(0x7B, 0x8A, 0xA1), 1.65);
         wxString label = wxString::FromUTF8("未打开工作区");
         wxColour colour = ui::TextMuted;
         if (!m_workspaceRoot.empty()) {
             const std::string name = fs::u8path(m_workspaceRoot).filename().u8string();
             label = wxString::FromUTF8(name.empty() ? m_workspaceRoot : name);
-            colour = ui::TextSecondary;
+            colour = rootTarget ? ui::AccentStrong : ui::TextSecondary;
         }
         const double labelX = 16.0 + 14.0 + 7.0;
-        ui::DrawText(dc, label, labelX, 0, std::max(0.0, size.x - labelX - 42.0), size.y,
+        ui::DrawText(dc, label, labelX, 0, std::max(0.0, size.x - labelX - 104.0), size.y,
                      ui::UiFont(12.5, wxFONTWEIGHT_MEDIUM), colour, wxALIGN_LEFT, true);
     });
     auto* workspaceSizer = new wxBoxSizer(wxHORIZONTAL);
+    m_newFileButton = new ui::IconButton(m_workspaceRow, wxID_ANY, ui::Icon::NewFile,
+                                         wxString::FromUTF8("新建 Markdown 文件"), 28);
+    m_newFileButton->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { PromptNewMarkdownFile(); });
+    m_newFolderButton = new ui::IconButton(m_workspaceRow, wxID_ANY, ui::Icon::NewFolder,
+                                           wxString::FromUTF8("新建目录"), 28);
+    m_newFolderButton->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { PromptNewFolder(); });
     m_refreshButton = new ui::IconButton(m_workspaceRow, wxID_ANY, ui::Icon::Refresh,
                                          wxString::FromUTF8("刷新目录"), 28);
     m_refreshButton->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
@@ -371,6 +505,8 @@ FileTreePanel::FileTreePanel(wxWindow* parent)
         }
     });
     workspaceSizer->AddStretchSpacer(1);
+    workspaceSizer->Add(m_newFileButton, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 2);
+    workspaceSizer->Add(m_newFolderButton, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 2);
     workspaceSizer->Add(m_refreshButton, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 8);
     m_workspaceRow->SetSizer(workspaceSizer);
     // Two-pixel breathing room under the workspace row.
@@ -424,6 +560,7 @@ bool FileTreePanel::OpenWorkspace(const std::string& rootDir)
     m_workspace = std::move(*scanned);
     m_workspaceRoot = m_workspace->path;
     m_activeFile.clear();
+    m_targetDir = m_workspaceRoot;
     m_expandedDirs.clear();
     CollectExistingDirectories(*m_workspace, m_expandedDirs);
     RebuildRows();
@@ -434,13 +571,28 @@ bool FileTreePanel::OpenWorkspace(const std::string& rootDir)
 
 void FileTreePanel::Refresh()
 {
+    RescanWorkspace(true);
+}
+
+bool FileTreePanel::RefreshFromExternalChange()
+{
+    return RescanWorkspace(false);
+}
+
+bool FileTreePanel::RescanWorkspace(bool showError)
+{
     if (!m_workspace || m_workspaceRoot.empty()) {
-        return;
+        return false;
     }
     auto rescanned = ScanWorkspace(m_workspaceRoot);
     if (!rescanned) {
-        ShowScanError(this, m_workspaceRoot);
-        return;
+        if (showError) {
+            ShowScanError(this, m_workspaceRoot);
+        }
+        return false;
+    }
+    if (SameWorkspaceEntry(*m_workspace, *rescanned)) {
+        return false;
     }
     m_workspace = std::move(*rescanned);
     m_workspaceRoot = m_workspace->path;
@@ -455,6 +607,16 @@ void FileTreePanel::Refresh()
         }
     }
 
+    const std::string rootKey = NormalizePath(m_workspaceRoot);
+    if (m_targetDir.empty()) {
+        m_targetDir = m_workspaceRoot;
+    } else {
+        const std::string targetKey = NormalizePath(m_targetDir);
+        m_targetDir = (targetKey == rootKey || existingDirs.count(targetKey) > 0)
+                          ? targetKey
+                          : m_workspaceRoot;
+    }
+
     if (!m_activeFile.empty()) {
         std::string canonical;
         std::set<std::string> ancestors;
@@ -467,6 +629,7 @@ void FileTreePanel::Refresh()
     RebuildRows();
     EnsureActiveVisible();
     UpdateChrome();
+    return true;
 }
 
 std::string FileTreePanel::WorkspaceRoot() const
@@ -516,7 +679,7 @@ void FileTreePanel::RebuildRows()
 {
     m_rows.clear();
     if (!m_workspace) {
-        m_view->SetRows({}, m_activeFile);
+        m_view->SetRows({}, m_activeFile, m_targetDir);
         return;
     }
     const WorkspaceEntry& root = *m_workspace;
@@ -530,7 +693,7 @@ void FileTreePanel::RebuildRows()
             AppendRows(child, 0);
         }
     }
-    m_view->SetRows(m_rows, m_activeFile);
+    m_view->SetRows(m_rows, m_activeFile, m_targetDir);
 }
 
 void FileTreePanel::AppendRows(const WorkspaceEntry& entry, int depth)
@@ -561,11 +724,17 @@ void FileTreePanel::HandleRowClick(const FileTreeRow& row)
         return;
     }
     if (row.isDirectory) {
+        SetTargetDirectory(row.path);
         ToggleDirectory(row.path);
         return;
     }
     const std::string canonical = NormalizePath(row.path);
+    const std::string parentDir = NormalizePath(fs::u8path(canonical).parent_path().u8string());
+    if (!parentDir.empty()) {
+        SetTargetDirectory(parentDir);
+    }
     if (canonical == m_activeFile) {
+        RebuildRows();
         return;
     }
     m_activeFile = canonical;
@@ -589,6 +758,188 @@ void FileTreePanel::ToggleDirectory(const std::string& path)
     m_view->ClearHover();
 }
 
+std::string FileTreePanel::CurrentTargetDirectory()
+{
+    if (!m_workspace || m_workspaceRoot.empty()) {
+        return std::string();
+    }
+    if (m_targetDir.empty() || m_targetDir == m_workspaceRoot) {
+        SetTargetDirectory(m_workspaceRoot);
+        return m_targetDir;
+    }
+    std::error_code ec;
+    if (fs::is_directory(fs::u8path(m_targetDir), ec) && !ec) {
+        return m_targetDir;
+    }
+    SetTargetDirectory(m_workspaceRoot);
+    RebuildRows();
+    return m_targetDir;
+}
+
+void FileTreePanel::SetTargetDirectory(const std::string& path)
+{
+    const std::string normalized = NormalizePath(path);
+    if (m_targetDir == normalized) {
+        return;
+    }
+    m_targetDir = normalized;
+    if (m_workspaceRow) {
+        m_workspaceRow->Refresh();
+    }
+}
+
+void FileTreePanel::ExpandDirectory(const std::string& path)
+{
+    if (!m_workspace) {
+        return;
+    }
+    const std::string key = NormalizePath(path);
+    const std::string rootKey = NormalizePath(m_workspaceRoot);
+    if (key == rootKey) {
+        return;
+    }
+    std::vector<std::string> ancestors;
+    FindEntry(*m_workspace, key, ancestors);
+    for (const std::string& dir : ancestors) {
+        m_expandedDirs.insert(NormalizePath(dir));
+    }
+    m_expandedDirs.insert(key);
+}
+
+bool FileTreePanel::CreateFolder(const std::string& parentDir, const std::string& name,
+                                 std::string& createdPath, std::string& error)
+{
+    if (!ValidateEntryName(name, error)) {
+        return false;
+    }
+    std::error_code ec;
+    const fs::path parentPath = fs::u8path(parentDir);
+    if (!fs::is_directory(parentPath, ec) || ec) {
+        error = "目标目录不存在或无法访问";
+        return false;
+    }
+    const fs::path folderPath = parentPath / fs::u8path(name);
+    const bool exists = fs::exists(folderPath, ec);
+    if (ec) {
+        error = "无法检查目标路径：" + ec.message();
+        return false;
+    }
+    if (exists) {
+        error = "已存在同名文件或目录：" + name;
+        return false;
+    }
+    ec.clear();
+    if (!fs::create_directory(folderPath, ec) || ec) {
+        error = "无法新建目录：" + name + (ec ? "（" + ec.message() + "）" : std::string());
+        return false;
+    }
+    createdPath = NormalizePath(folderPath.u8string());
+    return true;
+}
+
+bool FileTreePanel::CreateMarkdownFile(const std::string& parentDir, const std::string& name,
+                                       std::string& createdPath, std::string& error)
+{
+    if (!ValidateEntryName(name, error)) {
+        return false;
+    }
+    std::string fileName;
+    if (!NormalizeMarkdownName(name, fileName, error)) {
+        return false;
+    }
+    std::error_code ec;
+    const fs::path parentPath = fs::u8path(parentDir);
+    if (!fs::is_directory(parentPath, ec) || ec) {
+        error = "目标目录不存在或无法访问";
+        return false;
+    }
+    const fs::path filePath = parentPath / fs::u8path(fileName);
+    const bool exists = fs::exists(filePath, ec);
+    if (ec) {
+        error = "无法检查目标路径：" + ec.message();
+        return false;
+    }
+    if (exists) {
+        error = "已存在同名文件或目录：" + fileName;
+        return false;
+    }
+    const int fd = ::open(filePath.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (fd < 0) {
+        const int openError = errno;
+        if (openError == EEXIST) {
+            error = "已存在同名文件或目录：" + fileName;
+        } else {
+            error = "无法新建 Markdown 文件：" + fileName + "（" +
+                    std::strerror(openError) + "）";
+        }
+        return false;
+    }
+    ::close(fd);
+    createdPath = NormalizePath(filePath.u8string());
+    return true;
+}
+
+void FileTreePanel::PromptNewMarkdownFile()
+{
+    if (!m_workspace || m_workspaceRoot.empty()) {
+        return;
+    }
+    const std::string targetDir = CurrentTargetDirectory();
+    const std::string message = "在" + TargetDisplayLabel(m_workspaceRoot, targetDir) +
+                                "中新建 Markdown 文件，请输入文件名：";
+    std::string name;
+    if (!PromptForName(this, message, "例如：笔记.md", name)) {
+        return;
+    }
+    std::string createdPath;
+    std::string error;
+    if (!CreateMarkdownFile(targetDir, name, createdPath, error)) {
+        ShowTreeMessage(this, error);
+        return;
+    }
+    const std::string displayName = fs::u8path(createdPath).filename().u8string();
+    m_expandedDirs.insert(NormalizePath(targetDir));
+    RescanWorkspace(false);
+    SetActiveFile(createdPath);
+    if (onStatusMessage) {
+        onStatusMessage("已新建 Markdown 文件：" + displayName);
+    }
+    if (onFileSelected && m_activeFile == createdPath) {
+        onFileSelected(m_activeFile);
+    }
+}
+
+void FileTreePanel::PromptNewFolder()
+{
+    if (!m_workspace || m_workspaceRoot.empty()) {
+        return;
+    }
+    const std::string targetDir = CurrentTargetDirectory();
+    const std::string message =
+        "在" + TargetDisplayLabel(m_workspaceRoot, targetDir) + "中新建目录，请输入目录名称：";
+    std::string name;
+    if (!PromptForName(this, message, "例如：项目笔记", name)) {
+        return;
+    }
+    std::string createdPath;
+    std::string error;
+    if (!CreateFolder(targetDir, name, createdPath, error)) {
+        ShowTreeMessage(this, error);
+        return;
+    }
+    const std::string displayName = fs::u8path(createdPath).filename().u8string();
+    SetTargetDirectory(createdPath);
+    m_expandedDirs.insert(createdPath);
+    RescanWorkspace(false);
+    ExpandDirectory(createdPath);
+    RebuildRows();
+    m_view->ClearHover();
+    UpdateChrome();
+    if (onStatusMessage) {
+        onStatusMessage("已新建目录：" + displayName);
+    }
+}
+
 bool FileTreePanel::LocateMarkdownFile(const std::string& path, std::string& canonicalPath,
                                        std::set<std::string>& ancestorDirs) const
 {
@@ -609,8 +960,15 @@ bool FileTreePanel::LocateMarkdownFile(const std::string& path, std::string& can
 
 void FileTreePanel::UpdateChrome()
 {
+    const bool hasWorkspace = m_workspace.has_value();
+    if (m_newFileButton) {
+        m_newFileButton->Enable(hasWorkspace);
+    }
+    if (m_newFolderButton) {
+        m_newFolderButton->Enable(hasWorkspace);
+    }
     if (m_refreshButton) {
-        m_refreshButton->Enable(m_workspace.has_value());
+        m_refreshButton->Enable(hasWorkspace);
     }
     if (m_workspaceRow) {
         m_workspaceRow->Refresh();

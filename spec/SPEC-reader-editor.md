@@ -26,7 +26,7 @@ public:
     std::string CurrentPath() const;      // 无文档返回 ""
     void SetMode(ReaderMode mode);
     ReaderMode GetMode() const;
-    void ScrollToHeading(const std::string& id); // Source 模式下先切到预览并重渲染
+    void ScrollToHeading(const std::string& id); // Source 模式定位源码标题行，其余模式滚动预览
 
     // 由 app-shell 在构造后一次性接线
     std::function<void(const std::string& path)> onDocumentOpened; // 关闭时 path 为空串
@@ -86,7 +86,7 @@ std::string BuildPreviewDocument(std::string_view bodyHtml,
 - 链接点击拦截（`EVT_WEBVIEW_NAVIGATING`）：`http:`/`https:`/`mailto:` 用系统浏览器打开并取消导航；页内 `#anchor` 放行；其他导航一律取消。
 - 预览安全：模板带 CSP `default-src 'none'; img-src file: data: http: https:; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'unsafe-eval'`。（`'unsafe-eval'` 为 macOS WKWebView 上 `wxWebView::RunScript` / 轮询读取状态的必要条件，否则会被 CSP 拒绝；仍禁止任何远程脚本与外部资源。）
 - 滚动监听：预览页内注入脚本，滚动时把当前可见标题 id 回报给 C++（优先用 `wxWebView` 脚本消息通道；若后端不支持则退回定时轮询 `EvaluateJavaScript`）；变化时触发 `onActiveHeadingChanged`（避免重复上报）。重渲染完成后立即上报当前可见标题。
-- `ScrollToHeading(id)`：在 Preview/Split 模式下用 JS 滚动到 `document.getElementById(id)`（平滑滚动，顶部对齐）；在 Source 模式下切到 Preview（如内容有变更先渲染），页面加载完成后滚动。找不到 id 时忽略。
+- `ScrollToHeading(id)`：在 Preview/Split 模式下用 JS 滚动到 `document.getElementById(id)`（平滑滚动，顶部对齐），如内容有变更先渲染，页面加载完成后滚动；在 Source 模式下保持 Source 模式，按最新源码内容解析标题对应的原文行号，将编辑器光标与视口定位到该行行首，并保留预览需重渲染的脏标记。找不到 id 时忽略且不切换模式。
 
 ## Commands
 
@@ -147,7 +147,7 @@ bool ReaderPanel::OpenDocument(const std::string& path)
 - 编辑后 `onDirtyChanged(true)`；`Cmd+S` 保存成功写盘并触发 `onDocumentSaved`、`onDirtyChanged(false)`。
 - 切换文件/关闭文档/关闭窗口遇到脏状态会弹出 保存/不保存/取消；取消后原文档与内容保持不变。
 - 预览中点击外部链接由系统浏览器打开；点击其他本地路径不产生导航；raw HTML 以文本显示。
-- 点击大纲 `ScrollToHeading` 能定位到对应标题（包括从 Source 模式自动切入预览）；滚动预览时 `onActiveHeadingChanged` 正确切换（连续触发已去重）。
+- 点击大纲 `ScrollToHeading` 能定位到对应标题；Source 模式下保持源码模式并跳到对应标题行，Preview/Split 模式下滚动预览；滚动预览时 `onActiveHeadingChanged` 正确切换（连续触发已去重）。
 - 相对路径图片在预览中正常显示（内联 `data:` URI 单测覆盖）。
 - 无文档时界面为空状态引导，不崩溃。
 

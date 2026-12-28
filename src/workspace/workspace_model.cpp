@@ -60,14 +60,22 @@ void SortEntries(std::vector<WorkspaceEntry>& entries)
               });
 }
 
-void ScanDirectory(const fs::path& directoryPath, std::vector<WorkspaceEntry>& out)
+enum class DirectoryScanState {
+    Unreadable,
+    Empty,
+    HasEntries,
+};
+
+DirectoryScanState ScanDirectory(const fs::path& directoryPath,
+                                 std::vector<WorkspaceEntry>& out)
 {
     std::error_code ec;
     fs::directory_iterator iterator(directoryPath, ec);
     if (ec) {
-        return;
+        return DirectoryScanState::Unreadable;
     }
 
+    bool hasNonHiddenEntries = false;
     const fs::directory_iterator end;
     for (; iterator != end; iterator.increment(ec)) {
         if (ec) {
@@ -75,12 +83,14 @@ void ScanDirectory(const fs::path& directoryPath, std::vector<WorkspaceEntry>& o
         }
         const fs::directory_entry& entry = *iterator;
 
-        std::error_code entryEc;
-        if (entry.is_symlink(entryEc) || entryEc) {
-            continue;
-        }
         const std::string name = entry.path().filename().u8string();
         if (IsHiddenName(name)) {
+            continue;
+        }
+        hasNonHiddenEntries = true;
+
+        std::error_code entryEc;
+        if (entry.is_symlink(entryEc) || entryEc) {
             continue;
         }
 
@@ -89,8 +99,11 @@ void ScanDirectory(const fs::path& directoryPath, std::vector<WorkspaceEntry>& o
                 continue;
             }
             std::vector<WorkspaceEntry> children;
-            ScanDirectory(entry.path(), children);
-            if (children.empty()) {
+            const DirectoryScanState childState = ScanDirectory(entry.path(), children);
+            if (childState == DirectoryScanState::Unreadable) {
+                continue;
+            }
+            if (childState == DirectoryScanState::HasEntries && children.empty()) {
                 continue;
             }
             WorkspaceEntry dirEntry;
@@ -112,6 +125,7 @@ void ScanDirectory(const fs::path& directoryPath, std::vector<WorkspaceEntry>& o
     }
 
     SortEntries(out);
+    return hasNonHiddenEntries ? DirectoryScanState::HasEntries : DirectoryScanState::Empty;
 }
 
 }  // namespace
