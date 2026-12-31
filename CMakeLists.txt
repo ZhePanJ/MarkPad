@@ -13,6 +13,8 @@ include(${wxWidgets_USE_FILE})
 
 # 纯逻辑目标：不链接 wxWidgets
 add_library(markpad_core STATIC
+    src/annotations/anchor.cpp
+    src/annotations/annotation_store.cpp
     src/core/inline.cpp
     src/app/config_store.cpp
     src/core/markdown.cpp
@@ -69,6 +71,8 @@ markpad_add_test(markdown)
 markpad_add_test(outline_tree)
 markpad_add_test(preview_document)
 markpad_add_test(workspace_model)
+markpad_add_test(annotations_anchor)
+markpad_add_test(annotation_store)
 
 add_executable(test_git_service tests/test_git_service.cpp)
 target_link_libraries(test_git_service PRIVATE markpad_git)

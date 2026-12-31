@@ -61,6 +61,8 @@ private:
     void OnSplitMode(wxCommandEvent& event);
     void OnToggleAutoSnapshot(wxCommandEvent& event);
     void OnToggleHistoryVisible(wxCommandEvent& event);
+    void OnAddAnnotation(wxCommandEvent& event);
+    void OnManageAnnotations(wxCommandEvent& event);
     void OnAbout(wxCommandEvent& event);
     void OnCloseWindow(wxCloseEvent& event);
 

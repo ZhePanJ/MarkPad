@@ -166,6 +166,17 @@ th {
 }
 td { color: #3d4a5c; }
 tr:nth-child(2n) td { background: #fbfcfe; }
+mark.markpad-annotation {
+    background: rgba(255, 214, 102, 0.45);
+    border-bottom: 2px solid #e0a82e;
+    border-radius: 2px;
+    color: inherit;
+    padding: 0;
+    cursor: pointer;
+}
+mark.markpad-annotation:hover {
+    background: rgba(255, 205, 80, 0.65);
+}
 )css";
 
 // 滚动监听脚本：把当前可见标题 id 回报给宿主（优先 wxWebView 脚本消息通道），
@@ -235,6 +246,211 @@ inline constexpr char kPreviewScript[] = R"js(
         }
     }
 
+    function collectBlockAncestors(node) {
+        var list = [];
+        var element = node && node.nodeType === 3 ? node.parentElement : node;
+        while (element && element.nodeType === 1) {
+            if (element.hasAttribute('data-source-start') &&
+                element.hasAttribute('data-source-end')) {
+                list.push(element);
+            }
+            element = element.parentElement;
+        }
+        return list;
+    }
+
+    window.markpadGetSelectionInfo = function () {
+        var selection = window.getSelection();
+        if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+            return '';
+        }
+        var text = '';
+        try {
+            text = selection.toString();
+        } catch (e) {
+            return '';
+        }
+        if (!text) {
+            return '';
+        }
+        var range = selection.getRangeAt(0);
+        var startBlocks = collectBlockAncestors(range.startContainer);
+        var endBlocks = collectBlockAncestors(range.endContainer);
+        var common = null;
+        for (var i = 0; i < startBlocks.length && !common; i++) {
+            for (var j = 0; j < endBlocks.length; j++) {
+                if (startBlocks[i] === endBlocks[j]) {
+                    common = startBlocks[i];
+                    break;
+                }
+            }
+        }
+        if (!common) {
+            return 'cross';
+        }
+        return common.getAttribute('data-source-start') + '|' +
+               common.getAttribute('data-source-end') + '|' + encodeURIComponent(text);
+    };
+
+    function unwrapAnnotationMarks() {
+        var marks = document.querySelectorAll('mark.markpad-annotation');
+        for (var i = 0; i < marks.length; i++) {
+            var mark = marks[i];
+            var parent = mark.parentNode;
+            if (!parent) {
+                continue;
+            }
+            while (mark.firstChild) {
+                parent.insertBefore(mark.firstChild, mark);
+            }
+            parent.removeChild(mark);
+            parent.normalize();
+        }
+    }
+
+    function collectTextNodes(root) {
+        var nodes = [];
+        var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
+        var node = walker.nextNode();
+        while (node) {
+            nodes.push(node);
+            node = walker.nextNode();
+        }
+        return nodes;
+    }
+
+    function findOccurrences(haystack, needle) {
+        var result = [];
+        if (!needle) {
+            return result;
+        }
+        var pos = 0;
+        while (pos <= haystack.length - needle.length) {
+            var found = haystack.indexOf(needle, pos);
+            if (found < 0) {
+                break;
+            }
+            result.push(found);
+            pos = found + 1;
+        }
+        return result;
+    }
+
+    function wrapTextRange(nodes, rangeStart, rangeEnd, annotationId) {
+        var segments = [];
+        var pos = 0;
+        for (var i = 0; i < nodes.length; i++) {
+            var node = nodes[i];
+            var len = node.nodeValue ? node.nodeValue.length : 0;
+            var nodeStart = pos;
+            var nodeEnd = pos + len;
+            var start = Math.max(rangeStart, nodeStart);
+            var end = Math.min(rangeEnd, nodeEnd);
+            if (end > start) {
+                segments.push({ node: node, localStart: start - nodeStart, localEnd: end - nodeStart });
+            }
+            pos = nodeEnd;
+        }
+        for (var k = 0; k < segments.length; k++) {
+            var segment = segments[k];
+            var target = segment.node;
+            var localStart = segment.localStart;
+            var localEnd = segment.localEnd;
+            if (!target.parentNode) {
+                continue;
+            }
+            if (localStart > 0) {
+                target = target.splitText(localStart);
+                localEnd -= localStart;
+            }
+            if (localEnd < (target.nodeValue ? target.nodeValue.length : 0)) {
+                target.splitText(localEnd);
+            }
+            var mark = document.createElement('mark');
+            mark.className = 'markpad-annotation';
+            mark.setAttribute('data-annotation-id', annotationId);
+            mark.addEventListener('click', (function (id) {
+                return function (event) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    postMessageToHost('annotation:' + id);
+                };
+            })(annotationId));
+            target.parentNode.insertBefore(mark, target);
+            mark.appendChild(target);
+        }
+    }
+
+    function applyAnnotation(annotation) {
+        if (!annotation || !annotation.id) {
+            return;
+        }
+        var blocks = document.querySelectorAll('[data-source-start][data-source-end]');
+        var bestBlock = null;
+        var bestSpan = Infinity;
+        for (var i = 0; i < blocks.length; i++) {
+            var blockStart = parseInt(blocks[i].getAttribute('data-source-start'), 10);
+            var blockEnd = parseInt(blocks[i].getAttribute('data-source-end'), 10);
+            if (isNaN(blockStart) || isNaN(blockEnd)) {
+                continue;
+            }
+            if (blockStart <= annotation.start && blockEnd >= annotation.end) {
+                var span = blockEnd - blockStart;
+                if (span < bestSpan) {
+                    bestSpan = span;
+                    bestBlock = blocks[i];
+                }
+            }
+        }
+        if (!bestBlock || bestSpan <= 0) {
+            return;
+        }
+        var nodes = collectTextNodes(bestBlock);
+        var full = '';
+        for (var n = 0; n < nodes.length; n++) {
+            full += nodes[n].nodeValue || '';
+        }
+        if (!full) {
+            return;
+        }
+        var rangeStart = 0;
+        var rangeEnd = full.length;
+        var quote = annotation.quote || '';
+        var occurrences = findOccurrences(full, quote);
+        if (occurrences.length > 0) {
+            var blockStartValue = parseInt(bestBlock.getAttribute('data-source-start'), 10);
+            var blockEndValue = parseInt(bestBlock.getAttribute('data-source-end'), 10);
+            var ratio = blockEndValue > blockStartValue
+                ? (annotation.start - blockStartValue) / (blockEndValue - blockStartValue)
+                : 0;
+            var targetIndex = Math.round(ratio * full.length);
+            var chosen = occurrences[0];
+            var chosenDistance = Math.abs(chosen - targetIndex);
+            for (var o = 1; o < occurrences.length; o++) {
+                var distance = Math.abs(occurrences[o] - targetIndex);
+                if (distance < chosenDistance) {
+                    chosen = occurrences[o];
+                    chosenDistance = distance;
+                }
+            }
+            rangeStart = chosen;
+            rangeEnd = chosen + quote.length;
+        }
+        if (rangeEnd <= rangeStart) {
+            return;
+        }
+        wrapTextRange(nodes, rangeStart, rangeEnd, annotation.id);
+    }
+
+    window.markpadSetAnnotations = function (list) {
+        unwrapAnnotationMarks();
+        var annotations = list || [];
+        for (var i = 0; i < annotations.length; i++) {
+            applyAnnotation(annotations[i]);
+        }
+        return true;
+    };
+
     function report(force) {
         var id = currentHeadingId();
         window.markpadActiveHeading = id;
@@ -275,6 +491,18 @@ inline constexpr char kPreviewScript[] = R"js(
 
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onScroll);
+
+    document.addEventListener('contextmenu', function (event) {
+        if (!window.markpadGetSelectionInfo) {
+            return;
+        }
+        var info = window.markpadGetSelectionInfo();
+        if (!info) {
+            return;
+        }
+        event.preventDefault();
+        postMessageToHost('annotation-context:' + info);
+    });
 
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', function () { report(true); });
