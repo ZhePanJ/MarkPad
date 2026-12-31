@@ -1,21 +1,32 @@
 #include "reader/reader_panel.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <algorithm>
 
+#include <wx/button.h>
+#include <wx/clipbrd.h>
+#include <wx/dataobj.h>
+#include <wx/dialog.h>
+#include <wx/listbox.h>
+#include <wx/menu.h>
 #include <wx/msgdlg.h>
 #include <wx/sizer.h>
 #include <wx/splitter.h>
+#include <wx/stdpaths.h>
+#include <wx/stattext.h>
 #include <wx/stc/stc.h>
+#include <wx/textctrl.h>
 #include <wx/utils.h>
 #include <wx/webview.h>
 
+#include "annotations/anchor.h"
 #include "reader/preview_document.h"
 #include "ui/controls.h"
 #include "ui/icons.h"
@@ -32,6 +43,11 @@ constexpr int kRenderTimerId = 10001;
 constexpr int kPollTimerId = 10002;
 constexpr uintptr_t kQueryActiveHeading = 1;
 constexpr uintptr_t kQueryPendingScroll = 2;
+constexpr int kAnnotationDialogDeleteId = wxID_HIGHEST + 400;
+constexpr int kManageDialogEditId = wxID_HIGHEST + 401;
+constexpr int kManageDialogDeleteId = wxID_HIGHEST + 402;
+constexpr int kManageDialogReassociateId = wxID_HIGHEST + 403;
+constexpr int kPreviewContextAddAnnotationId = wxID_HIGHEST + 404;
 
 bool StartsWithIgnoreCase(std::string_view text, std::string_view prefix)
 {
@@ -199,6 +215,178 @@ std::string BuildScrollScript(const std::string& id)
     return "String(window.markpadScrollToHeading ? window.markpadScrollToHeading('" +
            EscapeJsString(id) + "') : 'false')";
 }
+
+int HexValue(char c)
+{
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+std::string PercentDecode(std::string_view text)
+{
+    std::string out;
+    out.reserve(text.size());
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '%' && i + 2 < text.size()) {
+            const int hi = HexValue(text[i + 1]);
+            const int lo = HexValue(text[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out.push_back(static_cast<char>((hi << 4) | lo));
+                i += 2;
+                continue;
+            }
+        }
+        out.push_back(text[i]);
+    }
+    return out;
+}
+
+bool ParsePreviewSelectionInfo(const std::string& content, const std::string& info,
+                               size_t& start, size_t& end, std::string& error)
+{
+    error.clear();
+    if (info.empty()) {
+        error = "请先在预览中选择要标注的文本";
+        return false;
+    }
+    if (info == "cross") {
+        error = "暂不支持跨块标注，请在单个段落或块内选择。";
+        return false;
+    }
+    const size_t first = info.find('|');
+    const size_t second = first == std::string::npos ? std::string::npos : info.find('|', first + 1);
+    if (first == std::string::npos || second == std::string::npos) {
+        error = "预览选区信息无效";
+        return false;
+    }
+    const auto parseSize = [](const std::string& text, size_t& out) {
+        if (text.empty()) {
+            return false;
+        }
+        size_t value = 0;
+        for (char c : text) {
+            if (c < '0' || c > '9') {
+                return false;
+            }
+            value = value * 10 + static_cast<size_t>(c - '0');
+        }
+        out = value;
+        return true;
+    };
+    size_t blockStart = 0;
+    size_t blockEnd = 0;
+    if (!parseSize(info.substr(0, first), blockStart) ||
+        !parseSize(info.substr(first + 1, second - first - 1), blockEnd)) {
+        error = "预览选区信息无效";
+        return false;
+    }
+    blockStart = std::min(blockStart, content.size());
+    blockEnd = std::min(blockEnd, content.size());
+    if (blockEnd <= blockStart) {
+        error = "预览选区信息无效";
+        return false;
+    }
+    const std::string selected = PercentDecode(info.substr(second + 1));
+    if (!selected.empty()) {
+        const size_t pos = content.find(selected, blockStart);
+        if (pos != std::string::npos && pos + selected.size() <= blockEnd) {
+            start = pos;
+            end = pos + selected.size();
+            return true;
+        }
+    }
+    start = blockStart;
+    end = blockEnd;
+    return true;
+}
+
+std::string DisplaySnippet(const std::string& text, size_t maxChars)
+{
+    wxString value = wxString::FromUTF8(text.data(), text.size());
+    value.Replace("\n", " ");
+    value.Replace("\r", " ");
+    value.Replace("\t", " ");
+    if (value.length() > maxChars) {
+        value = value.Left(static_cast<size_t>(maxChars)) + wxString::FromUTF8("…");
+    }
+    return value.utf8_string();
+}
+
+std::string BuildAnnotationsScript(const std::vector<Annotation>& annotations)
+{
+    std::string items;
+    for (const Annotation& annotation : annotations) {
+        if (annotation.status != ReanchorStatus::Attached || annotation.anchor.quote.empty()) {
+            continue;
+        }
+        if (!items.empty()) {
+            items += ",";
+        }
+        items += "{id:'" + EscapeJsString(annotation.id) + "',start:" +
+                 std::to_string(annotation.resolvedStart) +
+                 ",end:" + std::to_string(annotation.resolvedEnd) + ",quote:'" +
+                 EscapeJsString(annotation.anchor.quote) + "'}";
+    }
+    return "String(window.markpadSetAnnotations ? window.markpadSetAnnotations([" + items +
+           "]) : 'false')";
+}
+
+class AnnotationEditDialog : public wxDialog {
+public:
+    AnnotationEditDialog(wxWindow* parent, const wxString& title, const std::string& initial,
+                         bool allowDelete)
+        : wxDialog(parent, wxID_ANY, title, wxDefaultPosition, wxDefaultSize,
+                   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
+    {
+        auto* root = new wxBoxSizer(wxVERTICAL);
+        auto* label = new wxStaticText(this, wxID_ANY,
+                                       wxString::FromUTF8("评论内容（可留空，仅高亮）："));
+        m_text = new wxTextCtrl(this, wxID_ANY,
+                                wxString::FromUTF8(initial.data(), initial.size()),
+                                wxDefaultPosition, wxSize(420, 140), wxTE_MULTILINE);
+        root->Add(label, 0, wxALL, 12);
+        root->Add(m_text, 1, wxEXPAND | wxLEFT | wxRIGHT, 12);
+
+        auto* buttons = new wxBoxSizer(wxHORIZONTAL);
+        if (allowDelete) {
+            auto* deleteButton = new wxButton(this, kAnnotationDialogDeleteId,
+                                              wxString::FromUTF8("删除标注"));
+            deleteButton->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+                m_deleted = true;
+                EndModal(wxID_OK);
+            });
+            buttons->Add(deleteButton, 0, wxRIGHT, 8);
+        }
+        buttons->AddStretchSpacer(1);
+        auto* cancelButton =
+            new wxButton(this, wxID_CANCEL, wxString::FromUTF8("取消"));
+        cancelButton->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_CANCEL); });
+        auto* saveButton = new wxButton(this, wxID_OK, wxString::FromUTF8("保存"));
+        saveButton->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_OK); });
+        saveButton->SetDefault();
+        buttons->Add(cancelButton, 0, wxRIGHT, 8);
+        buttons->Add(saveButton, 0);
+        root->Add(buttons, 0, wxEXPAND | wxALL, 12);
+
+        SetSizerAndFit(root);
+        CentreOnParent();
+    }
+
+    std::string Comment() const { return m_text->GetValue().utf8_string(); }
+    bool Deleted() const { return m_deleted; }
+
+private:
+    wxTextCtrl* m_text = nullptr;
+    bool m_deleted = false;
+};
 
 }  // namespace
 
@@ -389,7 +577,6 @@ void ReaderPanel::ConfigureEditor()
     m_editor->SetSelForeground(true, ui::Text);
     m_editor->SetExtraAscent(3);
     m_editor->SetExtraDescent(3);
-
     m_editor->SetReadOnly(true);
 }
 
@@ -482,12 +669,13 @@ bool ReaderPanel::OpenDocument(const std::string& path)
 
     SetEditorText(normalized);
 
-    RenderResult rendered = RenderMarkdown(normalized);
+    RenderResult rendered = RenderMarkdown(normalized, true);
     SetPreviewHtml(rendered.html);
     m_previewDirty = false;
     m_dirty = false;
     UpdateModeLayout();
     RefreshDocBar();
+    LoadAnnotationsForDocument(normalized);
 
     if (onDocumentOpened) {
         onDocumentOpened(m_currentPath);
@@ -546,6 +734,10 @@ bool ReaderPanel::CloseDocument()
     m_hasReportedExternalContent = false;
     m_dirty = false;
     m_previewDirty = false;
+    m_annotations.clear();
+    m_annotationPath.clear();
+    m_annotationsCorrupted = false;
+    m_annotationsLoaded = false;
     const bool hadActiveHeading = !m_activeHeadingId.empty();
     m_activeHeadingId.clear();
     m_pendingScrollId.clear();
@@ -594,9 +786,10 @@ bool ReaderPanel::Save()
     m_reportedExternalContent.clear();
     m_hasReportedExternalContent = false;
 
-    RenderResult rendered = RenderMarkdown(lfContent);
+    RenderResult rendered = RenderMarkdown(lfContent, true);
     SetPreviewHtml(rendered.html);
     m_previewDirty = false;
+    ReanchorAnnotations(lfContent, true);
 
     RefreshDocBar();
     if (onDirtyChanged) {
@@ -618,7 +811,7 @@ void ReaderPanel::ApplyLoadedContent(const std::string& normalized,
     m_lineEnding = lineEnding;
     SetEditorText(normalized);
 
-    RenderResult rendered = RenderMarkdown(normalized);
+    RenderResult rendered = RenderMarkdown(normalized, true);
     SetPreviewHtml(rendered.html);
     m_previewDirty = false;
     m_dirty = false;
@@ -627,6 +820,7 @@ void ReaderPanel::ApplyLoadedContent(const std::string& normalized,
     m_hasReportedExternalContent = false;
     UpdateModeLayout();
     RefreshDocBar();
+    ReanchorAnnotations(normalized, true);
 
     if (onOutlineChanged) {
         onOutlineChanged(rendered.outline);
@@ -849,11 +1043,12 @@ void ReaderPanel::RenderPreviewAndOutline(bool updatePreview)
         return;
     }
     const std::string content = NormalizeLineEndings(EditorContent());
-    RenderResult rendered = RenderMarkdown(content);
+    RenderResult rendered = RenderMarkdown(content, true);
     if (updatePreview) {
         SetPreviewHtml(rendered.html);
         m_previewDirty = false;
     }
+    ReanchorAnnotations(content, false);
     if (onOutlineChanged) {
         onOutlineChanged(rendered.outline);
     }
@@ -930,6 +1125,7 @@ void ReaderPanel::OnWebViewLoaded(wxWebViewEvent& event)
     event.Skip();
     m_activeQueryInFlight = false;
     if (!m_currentPath.empty()) {
+        ApplyPreviewAnnotations();
         if (!m_pendingScrollId.empty()) {
             RequestPendingScroll();
         }
@@ -949,7 +1145,19 @@ void ReaderPanel::OnScriptMessage(wxWebViewEvent& event)
         return;
     }
     if (m_messageChannelAvailable && event.GetMessageHandler() == "wx") {
-        UpdateActiveHeading(event.GetString().utf8_string());
+        const std::string message = event.GetString().utf8_string();
+        const std::string prefix = "annotation:";
+        if (message.compare(0, prefix.size(), prefix) == 0) {
+            EditAnnotation(message.substr(prefix.size()));
+            return;
+        }
+        const std::string contextPrefix = "annotation-context:";
+        if (message.compare(0, contextPrefix.size(), contextPrefix) == 0) {
+            const std::string info = message.substr(contextPrefix.size());
+            CallAfter([this, info]() { ShowPreviewContextMenu(info); });
+            return;
+        }
+        UpdateActiveHeading(message);
     }
 }
 
@@ -1012,6 +1220,443 @@ void ReaderPanel::RequestActiveHeadingPoll()
     if (ok) {
         UpdateActiveHeading(result.utf8_string());
     }
+}
+
+std::string ReaderPanel::AnnotationSidecarPath() const
+{
+    if (m_currentPath.empty()) {
+        return "";
+    }
+    const std::string dataDir = wxStandardPaths::Get().GetUserDataDir().utf8_string();
+    return ResolveAnnotationSidecarPath(m_currentPath, m_workspaceRoot, dataDir);
+}
+
+void ReaderPanel::LoadAnnotationsForDocument(const std::string& normalizedContent)
+{
+    m_annotations.clear();
+    m_annotationPath = AnnotationSidecarPath();
+    m_annotationsCorrupted = false;
+    m_annotationsLoaded = true;
+    if (m_annotationPath.empty()) {
+        RefreshAnnotationHighlights();
+        return;
+    }
+    AnnotationLoadResult loaded = LoadAnnotations(m_annotationPath);
+    if (loaded.corrupted) {
+        std::error_code ec;
+        const std::filesystem::path original = std::filesystem::u8path(m_annotationPath);
+        std::filesystem::path backup = original;
+        backup += ".corrupt";
+        std::filesystem::copy_file(original, backup,
+                                   std::filesystem::copy_options::overwrite_existing, ec);
+        if (ec) {
+            m_annotationsCorrupted = true;
+        }
+        wxMessageBox(wxString::FromUTF8("标注文件格式损坏，已按无标注打开并备份原文件。"),
+                     "MarkPad", wxOK | wxICON_WARNING, this);
+        RefreshAnnotationHighlights();
+        return;
+    }
+    m_annotations = std::move(loaded.annotations);
+    ReanchorAnnotations(normalizedContent, false);
+}
+
+void ReaderPanel::ReanchorAnnotations(const std::string& content, bool persist)
+{
+    for (Annotation& annotation : m_annotations) {
+        const ReanchorResult result = ReanchorAnnotation(annotation.anchor, content);
+        if (result.status == ReanchorStatus::Attached) {
+            annotation.status = ReanchorStatus::Attached;
+            annotation.resolvedStart = result.start;
+            annotation.resolvedEnd = result.end;
+            annotation.anchor = result.anchor;
+        } else {
+            annotation.status = ReanchorStatus::Orphan;
+            annotation.resolvedStart = 0;
+            annotation.resolvedEnd = 0;
+        }
+    }
+    RefreshAnnotationHighlights();
+    if (persist) {
+        SaveAnnotationsToDisk();
+    }
+}
+
+bool ReaderPanel::SaveAnnotationsToDisk()
+{
+    if (m_annotationPath.empty() || m_annotationsCorrupted) {
+        return false;
+    }
+    std::error_code ec;
+    if (m_annotations.empty() && !std::filesystem::exists(std::filesystem::u8path(m_annotationPath), ec)) {
+        return true;
+    }
+    std::string documentLabel = m_currentPath;
+    if (!m_workspaceRoot.empty()) {
+        ec.clear();
+        const std::filesystem::path root =
+            std::filesystem::weakly_canonical(std::filesystem::u8path(m_workspaceRoot), ec);
+        if (!ec) {
+            ec.clear();
+            const std::filesystem::path doc =
+                std::filesystem::weakly_canonical(std::filesystem::u8path(m_currentPath), ec);
+            if (!ec) {
+                ec.clear();
+                const std::filesystem::path rel = std::filesystem::relative(doc, root, ec);
+                if (!ec && !rel.empty() && !rel.is_absolute()) {
+                    documentLabel = rel.generic_string();
+                }
+            }
+        }
+    }
+    return SaveAnnotations(m_annotationPath, documentLabel, m_annotations);
+}
+
+void ReaderPanel::ApplyPreviewAnnotations()
+{
+    if (!m_webView || m_currentPath.empty()) {
+        return;
+    }
+    const std::string script = BuildAnnotationsScript(m_annotations);
+    wxString result;
+    m_webView->RunScript(wxString::FromUTF8(script.data(), script.size()), &result);
+}
+
+void ReaderPanel::RefreshAnnotationHighlights()
+{
+    ApplyPreviewAnnotations();
+}
+
+bool ReaderPanel::ResolvePreviewSelection(const std::string& content, size_t& start, size_t& end,
+                                          std::string& error)
+{
+    error.clear();
+    if (m_mode == ReaderMode::Source) {
+        error = "请切换到预览模式后选择要标注的文本";
+        return false;
+    }
+    if (!m_webView) {
+        error = "预览视图不可用";
+        return false;
+    }
+    wxString result;
+    const bool ok = m_webView->RunScript(
+        wxString("String(window.markpadGetSelectionInfo ? window.markpadGetSelectionInfo() : '')"),
+        &result);
+    if (!ok) {
+        error = "无法读取预览选区";
+        return false;
+    }
+    return ParsePreviewSelectionInfo(content, result.utf8_string(), start, end, error);
+}
+
+void ReaderPanel::AddAnnotationFromPreviewInfo(const std::string& info)
+{
+    if (m_currentPath.empty()) {
+        wxMessageBox(wxString::FromUTF8("请先打开一个文档。"), "MarkPad", wxOK | wxICON_INFORMATION,
+                     this);
+        return;
+    }
+    const std::string content = NormalizeLineEndings(EditorContent());
+    size_t start = 0;
+    size_t end = 0;
+    std::string error;
+    if (!ParsePreviewSelectionInfo(content, info, start, end, error)) {
+        if (!error.empty()) {
+            wxMessageBox(wxString::FromUTF8(error.c_str()), "MarkPad", wxOK | wxICON_INFORMATION,
+                         this);
+        }
+        return;
+    }
+    BlockSpan block;
+    if (!FindEnclosingBlock(content, start, end, &block)) {
+        wxMessageBox(wxString::FromUTF8("暂不支持跨块标注，请在单个段落或块内选择。"), "MarkPad",
+                     wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+    CreateAnnotation(content, start, end);
+}
+
+void ReaderPanel::ShowPreviewContextMenu(const std::string& selectionInfo)
+{
+    if (!m_webView || m_currentPath.empty()) {
+        return;
+    }
+    wxMenu menu;
+    menu.Append(wxID_COPY, wxString::FromUTF8("复制"));
+    menu.AppendSeparator();
+    menu.Append(kPreviewContextAddAnnotationId, wxString::FromUTF8("添加标注…"));
+    wxPoint position = m_webView->ScreenToClient(wxGetMousePosition());
+    const int selected = m_webView->GetPopupMenuSelectionFromUser(menu, position);
+    if (selected == kPreviewContextAddAnnotationId) {
+        AddAnnotationFromPreviewInfo(selectionInfo);
+    } else if (selected == wxID_COPY) {
+        CopyPreviewSelection();
+    }
+}
+
+void ReaderPanel::CopyPreviewSelection()
+{
+    if (!m_webView) {
+        return;
+    }
+    wxString text;
+    const bool ok = m_webView->RunScript(
+        wxString("String(window.getSelection ? window.getSelection().toString() : '')"), &text);
+    if (!ok || text.empty()) {
+        return;
+    }
+    if (wxTheClipboard->Open()) {
+        wxTheClipboard->SetData(new wxTextDataObject(text));
+        wxTheClipboard->Close();
+    }
+}
+
+void ReaderPanel::CreateAnnotation(const std::string& content, size_t start, size_t end)
+{
+    if (start >= end || end > content.size()) {
+        return;
+    }
+    const AnnotationAnchor anchor = BuildAnchor(content, start, end);
+    if (anchor.quote.empty()) {
+        wxMessageBox(wxString::FromUTF8("选区内容为空，无法创建标注。"), "MarkPad",
+                     wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+    AnnotationEditDialog dialog(this, wxString::FromUTF8("添加标注"), "", false);
+    if (dialog.ShowModal() != wxID_OK) {
+        return;
+    }
+    Annotation annotation;
+    annotation.id = MakeAnnotationId();
+    annotation.comment = dialog.Comment();
+    annotation.createdAt = CurrentTimestamp();
+    annotation.updatedAt = annotation.createdAt;
+    annotation.anchor = anchor;
+    annotation.status = ReanchorStatus::Attached;
+    annotation.resolvedStart = start;
+    annotation.resolvedEnd = end;
+    m_annotations.push_back(std::move(annotation));
+    SaveAnnotationsToDisk();
+    RefreshAnnotationHighlights();
+}
+
+void ReaderPanel::DeleteAnnotation(const std::string& id)
+{
+    const auto it = std::find_if(m_annotations.begin(), m_annotations.end(),
+                                [&id](const Annotation& item) { return item.id == id; });
+    if (it == m_annotations.end()) {
+        return;
+    }
+    m_annotations.erase(it);
+    SaveAnnotationsToDisk();
+    RefreshAnnotationHighlights();
+}
+
+void ReaderPanel::EditAnnotation(const std::string& id)
+{
+    const auto it = std::find_if(m_annotations.begin(), m_annotations.end(),
+                                [&id](const Annotation& item) { return item.id == id; });
+    if (it == m_annotations.end()) {
+        return;
+    }
+    AnnotationEditDialog dialog(this, wxString::FromUTF8("编辑标注"), it->comment, true);
+    if (dialog.ShowModal() != wxID_OK) {
+        return;
+    }
+    if (dialog.Deleted()) {
+        DeleteAnnotation(id);
+        return;
+    }
+    it->comment = dialog.Comment();
+    it->updatedAt = CurrentTimestamp();
+    SaveAnnotationsToDisk();
+    RefreshAnnotationHighlights();
+}
+
+void ReaderPanel::ReassociateAnnotation(const std::string& id)
+{
+    const auto it = std::find_if(m_annotations.begin(), m_annotations.end(),
+                                [&id](const Annotation& item) { return item.id == id; });
+    if (it == m_annotations.end() || m_currentPath.empty()) {
+        return;
+    }
+    const std::string content = NormalizeLineEndings(EditorContent());
+    size_t start = 0;
+    size_t end = 0;
+    std::string error;
+    if (!ResolvePreviewSelection(content, start, end, error)) {
+        if (!error.empty()) {
+            wxMessageBox(wxString::FromUTF8(error.c_str()), "MarkPad", wxOK | wxICON_INFORMATION,
+                         this);
+        }
+        return;
+    }
+    BlockSpan block;
+    if (!FindEnclosingBlock(content, start, end, &block)) {
+        wxMessageBox(wxString::FromUTF8("暂不支持跨块标注"), "MarkPad",
+                     wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+    const AnnotationAnchor anchor = BuildAnchor(content, start, end);
+    if (anchor.quote.empty()) {
+        return;
+    }
+    it->anchor = anchor;
+    it->status = ReanchorStatus::Attached;
+    it->resolvedStart = start;
+    it->resolvedEnd = end;
+    it->updatedAt = CurrentTimestamp();
+    SaveAnnotationsToDisk();
+    RefreshAnnotationHighlights();
+}
+
+void ReaderPanel::AddAnnotationFromSelection()
+{
+    if (m_currentPath.empty()) {
+        wxMessageBox(wxString::FromUTF8("请先打开一个文档。"), "MarkPad", wxOK | wxICON_INFORMATION,
+                     this);
+        return;
+    }
+    if (m_mode == ReaderMode::Source) {
+        wxMessageBox(wxString::FromUTF8("请切换到预览模式后选择要标注的文本。"), "MarkPad",
+                     wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+    if (!m_webView) {
+        wxMessageBox(wxString::FromUTF8("预览视图不可用。"), "MarkPad",
+                     wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+    wxString result;
+    const bool ok = m_webView->RunScript(
+        wxString("String(window.markpadGetSelectionInfo ? window.markpadGetSelectionInfo() : '')"),
+        &result);
+    if (!ok) {
+        wxMessageBox(wxString::FromUTF8("无法读取预览选区。"), "MarkPad",
+                     wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+    AddAnnotationFromPreviewInfo(result.utf8_string());
+}
+
+void ReaderPanel::ShowAnnotationsDialog()
+{
+    if (m_currentPath.empty()) {
+        wxMessageBox(wxString::FromUTF8("请先打开一个文档。"), "MarkPad", wxOK | wxICON_INFORMATION,
+                     this);
+        return;
+    }
+    if (m_annotations.empty()) {
+        wxMessageBox(wxString::FromUTF8("当前文档还没有标注。"), "MarkPad",
+                     wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+    const auto buildLabel = [](const Annotation& annotation) {
+        std::string label = annotation.status == ReanchorStatus::Orphan ? "【孤立】" : "";
+        label += "\"" + DisplaySnippet(annotation.anchor.quote, 24) + "\"";
+        if (!annotation.comment.empty()) {
+            label += " — " + DisplaySnippet(annotation.comment, 32);
+        }
+        return wxString::FromUTF8(label.c_str());
+    };
+
+    wxDialog dialog(this, wxID_ANY, wxString::FromUTF8("文档标注"), wxDefaultPosition,
+                    wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+    auto* root = new wxBoxSizer(wxVERTICAL);
+    auto* list = new wxListBox(&dialog, wxID_ANY, wxDefaultPosition, wxSize(560, 280));
+    auto* buttons = new wxBoxSizer(wxHORIZONTAL);
+    auto* editButton = new wxButton(&dialog, kManageDialogEditId, wxString::FromUTF8("编辑"));
+    auto* deleteButton =
+        new wxButton(&dialog, kManageDialogDeleteId, wxString::FromUTF8("删除"));
+    auto* reassociateButton = new wxButton(&dialog, kManageDialogReassociateId,
+                                           wxString::FromUTF8("用当前选区重新关联"));
+    reassociateButton->Enable(m_mode != ReaderMode::Source);
+    auto* closeButton = new wxButton(&dialog, wxID_CANCEL, wxString::FromUTF8("关闭"));
+    buttons->Add(editButton, 0, wxRIGHT, 8);
+    buttons->Add(deleteButton, 0, wxRIGHT, 8);
+    buttons->Add(reassociateButton, 0, wxRIGHT, 8);
+    buttons->AddStretchSpacer(1);
+    buttons->Add(closeButton, 0);
+    root->Add(list, 1, wxEXPAND | wxALL, 12);
+    root->Add(buttons, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 12);
+    dialog.SetSizerAndFit(root);
+    dialog.CentreOnParent();
+
+    const auto refreshList = [this, list, &buildLabel]() {
+        list->Clear();
+        for (const Annotation& annotation : m_annotations) {
+            list->Append(buildLabel(annotation));
+        }
+        if (!m_annotations.empty()) {
+            list->SetSelection(0);
+        }
+    };
+    refreshList();
+
+    const auto selectedId = [this, list]() -> std::string {
+        const int selection = list->GetSelection();
+        if (selection < 0 || static_cast<size_t>(selection) >= m_annotations.size()) {
+            return "";
+        }
+        return m_annotations[static_cast<size_t>(selection)].id;
+    };
+    editButton->Bind(wxEVT_BUTTON, [this, &selectedId, &refreshList](wxCommandEvent&) {
+        const std::string id = selectedId();
+        if (!id.empty()) {
+            EditAnnotation(id);
+            refreshList();
+        }
+    });
+    deleteButton->Bind(wxEVT_BUTTON, [this, &selectedId, &refreshList](wxCommandEvent&) {
+        const std::string id = selectedId();
+        if (!id.empty()) {
+            DeleteAnnotation(id);
+            refreshList();
+        }
+    });
+    reassociateButton->Bind(wxEVT_BUTTON, [this, &selectedId, &refreshList](wxCommandEvent&) {
+        const std::string id = selectedId();
+        if (!id.empty()) {
+            ReassociateAnnotation(id);
+            refreshList();
+        }
+    });
+    list->Bind(wxEVT_LISTBOX_DCLICK, [this, &selectedId, &refreshList](wxCommandEvent&) {
+        const std::string id = selectedId();
+        if (!id.empty()) {
+            EditAnnotation(id);
+            refreshList();
+        }
+    });
+    closeButton->Bind(wxEVT_BUTTON, [&dialog](wxCommandEvent&) { dialog.EndModal(wxID_CANCEL); });
+
+    dialog.ShowModal();
+}
+
+std::string ReaderPanel::MakeAnnotationId() const
+{
+    static uint64_t counter = 0;
+    ++counter;
+    const uint64_t now = static_cast<uint64_t>(std::time(nullptr));
+    return ContentFingerprint(std::to_string(now) + "-" + std::to_string(counter) + "-" +
+                              m_currentPath)
+               .substr(0, 12) +
+           "-" + std::to_string(counter);
+}
+
+std::string ReaderPanel::CurrentTimestamp() const
+{
+    const std::time_t now = std::time(nullptr);
+    std::tm utc{};
+#if defined(_WIN32)
+    gmtime_s(&utc, &now);
+#else
+    gmtime_r(&now, &utc);
+#endif
+    char buffer[32];
+    std::strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%SZ", &utc);
+    return std::string(buffer);
 }
 
 }  // namespace markpad

@@ -7,6 +7,7 @@
 #include <wx/panel.h>
 #include <wx/timer.h>
 
+#include "annotations/annotation_store.h"
 #include "core/markdown.h"
 
 class wxSplitterWindow;
@@ -44,6 +45,8 @@ public:
     ReaderMode GetMode() const;
     void ScrollToHeading(const std::string& id); // Source 模式定位源码标题行，其余模式滚动预览
     void SetWorkspaceRoot(const std::string& root); // 用于文档栏显示相对路径
+    void AddAnnotationFromSelection();
+    void ShowAnnotationsDialog();
 
     // 由 app-shell 在构造后一次性接线
     std::function<void(const std::string& path)> onDocumentOpened; // 关闭时 path 为空串
@@ -78,6 +81,24 @@ private:
     void OnScriptMessage(wxWebViewEvent& event);
     void OnScriptResult(wxWebViewEvent& event);
 
+    void LoadAnnotationsForDocument(const std::string& normalizedContent);
+    void ReanchorAnnotations(const std::string& content, bool persist);
+    bool SaveAnnotationsToDisk();
+    void ApplyPreviewAnnotations();
+    void RefreshAnnotationHighlights();
+    bool ResolvePreviewSelection(const std::string& content, size_t& start, size_t& end,
+                                 std::string& error);
+    void AddAnnotationFromPreviewInfo(const std::string& info);
+    void ShowPreviewContextMenu(const std::string& selectionInfo);
+    void CopyPreviewSelection();
+    void CreateAnnotation(const std::string& content, size_t start, size_t end);
+    void EditAnnotation(const std::string& id);
+    void DeleteAnnotation(const std::string& id);
+    void ReassociateAnnotation(const std::string& id);
+    std::string AnnotationSidecarPath() const;
+    std::string MakeAnnotationId() const;
+    std::string CurrentTimestamp() const;
+
     wxSplitterWindow* m_splitter = nullptr;
     wxStyledTextCtrl* m_editor = nullptr;
     wxWebView* m_webView = nullptr;
@@ -102,6 +123,11 @@ private:
     bool m_messageChannelAvailable = false;
     bool m_activeQueryInFlight = false;
     bool m_scriptBusy = false;
+
+    std::vector<Annotation> m_annotations;
+    std::string m_annotationPath;
+    bool m_annotationsCorrupted = false;
+    bool m_annotationsLoaded = false;
 };
 
 }  // namespace markpad

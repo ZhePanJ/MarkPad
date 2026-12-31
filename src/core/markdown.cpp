@@ -97,15 +97,22 @@ std::string FirstWord(std::string_view s)
     return std::string(s.substr(b, e - b));
 }
 
-std::vector<std::string> SplitLines(std::string_view input)
+std::vector<std::string> SplitLines(std::string_view input,
+                                    std::vector<size_t>* lineStarts = nullptr)
 {
     std::vector<std::string> lines;
+    if (lineStarts) {
+        lineStarts->clear();
+    }
     size_t start = 0;
     size_t i = 0;
     while (i < input.size()) {
         char c = input[i];
         if (c == '\n' || c == '\r') {
             lines.emplace_back(input.substr(start, i - start));
+            if (lineStarts) {
+                lineStarts->push_back(start);
+            }
             if (c == '\r' && i + 1 < input.size() && input[i + 1] == '\n') {
                 ++i;
             }
@@ -117,6 +124,9 @@ std::vector<std::string> SplitLines(std::string_view input)
     }
     if (start < input.size()) {
         lines.emplace_back(input.substr(start));
+        if (lineStarts) {
+            lineStarts->push_back(start);
+        }
     }
     return lines;
 }
@@ -382,8 +392,35 @@ struct SlugState {
 
 struct ParseContext {
     std::vector<Heading> outline;
+    std::vector<BlockSpan> blocks;
     SlugState slugs;
+    std::string_view source;
+    const std::vector<size_t>* lineStarts = nullptr;
+    bool withSourceRanges = false;
 };
+
+std::string BlockAttrs(ParseContext& ctx, int firstSourceLine, int lastSourceLine)
+{
+    if (!ctx.lineStarts || firstSourceLine < 0 || lastSourceLine < firstSourceLine) {
+        return "";
+    }
+    const std::vector<size_t>& starts = *ctx.lineStarts;
+    if (static_cast<size_t>(firstSourceLine) >= starts.size() ||
+        static_cast<size_t>(lastSourceLine) + 1 >= starts.size()) {
+        return "";
+    }
+    size_t start = starts[static_cast<size_t>(firstSourceLine)];
+    size_t end = starts[static_cast<size_t>(lastSourceLine) + 1];
+    while (end > start && (ctx.source[end - 1] == '\n' || ctx.source[end - 1] == '\r')) {
+        --end;
+    }
+    ctx.blocks.push_back(BlockSpan{start, end});
+    if (!ctx.withSourceRanges) {
+        return "";
+    }
+    return " data-source-start=\"" + std::to_string(start) + "\" data-source-end=\"" +
+           std::to_string(end) + "\"";
+}
 
 std::string ParseBlocks(const std::vector<std::string>& lines,
                         const std::vector<int>& sourceLines, ParseContext& ctx,
@@ -457,7 +494,9 @@ bool ParseDelimiterCell(std::string_view cell, std::string* alignStyle)
     return true;
 }
 
-bool TryParseTable(const std::vector<std::string>& lines, size_t& i, std::string& out)
+bool TryParseTable(const std::vector<std::string>& lines,
+                   const std::vector<int>& sourceLines, size_t& i, ParseContext& ctx,
+                   std::string& out)
 {
     if (i + 1 >= lines.size()) {
         return false;
@@ -477,7 +516,8 @@ bool TryParseTable(const std::vector<std::string>& lines, size_t& i, std::string
             return false;
         }
     }
-    std::string html = "<table>\n<thead>\n<tr>";
+    const int firstSourceLine = sourceLines[i];
+    std::string html = "<thead>\n<tr>";
     for (size_t c = 0; c < headerCells.size(); ++c) {
         html += "<th";
         if (!aligns[c].empty()) {
@@ -513,8 +553,9 @@ bool TryParseTable(const std::vector<std::string>& lines, size_t& i, std::string
         html += "</tr>\n";
         ++j;
     }
-    html += "</tbody>\n</table>\n";
-    out += html;
+    html += "</tbody>\n";
+    const std::string attrs = BlockAttrs(ctx, firstSourceLine, sourceLines[j - 1]);
+    out += "<table" + attrs + ">\n" + html + "</table>\n";
     i = j;
     return true;
 }
@@ -547,6 +588,7 @@ bool ParseList(const std::vector<std::string>& lines, const std::vector<int>& so
     if (!TryListMarker(lines[i], &base)) {
         return false;
     }
+    const int listFirstSourceLine = sourceLines[i];
     struct RawItem {
         int contentIndent = 0;
         std::string firstLine;
@@ -602,7 +644,11 @@ bool ParseList(const std::vector<std::string>& lines, const std::vector<int>& so
         ++i;
     }
 
-    std::string result = base.ordered ? "<ol>\n" : "<ul>\n";
+    const std::string listAttrs =
+        BlockAttrs(ctx, listFirstSourceLine, sourceLines[i - 1]);
+    std::string result = base.ordered ? "<ol" : "<ul";
+    result += listAttrs;
+    result += ">\n";
     for (auto& raw : items) {
         while (!raw.continuation.empty() && IsBlank(raw.continuation.back())) {
             raw.continuation.pop_back();
@@ -632,6 +678,7 @@ bool ParseList(const std::vector<std::string>& lines, const std::vector<int>& so
         if (isTask) {
             result += " class=\"task-list-item\"";
         }
+        result += BlockAttrs(ctx, itemSourceLines.front(), itemSourceLines.back());
         result += ">";
         if (isTask) {
             result += "<input type=\"checkbox\" disabled";
@@ -675,8 +722,9 @@ std::string ParseBlocks(const std::vector<std::string>& lines,
             if (j < n) {
                 ++j;
             }
+            const std::string attrs = BlockAttrs(ctx, sourceLines[i], sourceLines[j - 1]);
             std::string lang = FirstWord(fence.info);
-            out += "<pre><code";
+            out += "<pre" + attrs + "><code";
             if (!lang.empty()) {
                 out += " class=\"language-";
                 out += EscapeHtml(lang);
@@ -695,13 +743,16 @@ std::string ParseBlocks(const std::vector<std::string>& lines,
             std::string slug = ctx.slugs.MakeUnique(Slugify(plain));
             std::string html = RenderInline(headingContent);
             std::string tag = "h" + std::to_string(level);
-            out += "<" + tag + " id=\"" + EscapeHtml(slug) + "\">" + html + "</" + tag + ">\n";
+            const std::string attrs = BlockAttrs(ctx, sourceLines[i], sourceLines[i]);
+            out += "<" + tag + " id=\"" + EscapeHtml(slug) + "\"" + attrs + ">" + html + "</" +
+                   tag + ">\n";
             ctx.outline.push_back(Heading{level, plain, slug, sourceLines[i]});
             ++i;
             continue;
         }
         if (IsHorizontalRule(lines[i])) {
-            out += "<hr>\n";
+            const std::string attrs = BlockAttrs(ctx, sourceLines[i], sourceLines[i]);
+            out += "<hr" + attrs + ">\n";
             ++i;
             continue;
         }
@@ -717,7 +768,8 @@ std::string ParseBlocks(const std::vector<std::string>& lines,
                 ++j;
             }
             std::string inner = ParseBlocks(innerLines, innerSourceLines, ctx, false);
-            out += "<blockquote>\n";
+            const std::string attrs = BlockAttrs(ctx, sourceLines[i], sourceLines[j - 1]);
+            out += "<blockquote" + attrs + ">\n";
             out += inner;
             out += "</blockquote>\n";
             i = j;
@@ -733,7 +785,7 @@ std::string ParseBlocks(const std::vector<std::string>& lines,
                 continue;
             }
         }
-        if (TryParseTable(lines, i, out)) {
+        if (TryParseTable(lines, sourceLines, i, ctx, out)) {
             continue;
         }
         std::vector<std::string> paraLines;
@@ -758,7 +810,8 @@ std::string ParseBlocks(const std::vector<std::string>& lines,
             out += inlineHtml;
             out += '\n';
         } else {
-            out += "<p>";
+            const std::string attrs = BlockAttrs(ctx, sourceLines[i], sourceLines[j - 1]);
+            out += "<p" + attrs + ">";
             out += inlineHtml;
             out += "</p>\n";
         }
@@ -811,15 +864,21 @@ std::string Slugify(std::string_view text)
     return out;
 }
 
-RenderResult RenderMarkdown(std::string_view markdown)
+RenderResult RenderMarkdown(std::string_view markdown, bool withSourceRanges)
 {
     ParseContext ctx;
-    std::vector<std::string> lines = SplitLines(markdown);
+    std::vector<size_t> lineStarts;
+    std::vector<std::string> lines = SplitLines(markdown, &lineStarts);
+    lineStarts.push_back(markdown.size());
     std::vector<int> sourceLines(lines.size());
     std::iota(sourceLines.begin(), sourceLines.end(), 0);
+    ctx.source = markdown;
+    ctx.lineStarts = &lineStarts;
+    ctx.withSourceRanges = withSourceRanges;
     RenderResult result;
     result.html = ParseBlocks(lines, sourceLines, ctx, false);
     result.outline = std::move(ctx.outline);
+    result.blocks = std::move(ctx.blocks);
     return result;
 }
 

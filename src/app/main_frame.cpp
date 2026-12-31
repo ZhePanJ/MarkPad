@@ -44,6 +44,8 @@ constexpr int ID_ModeSplit = wxID_HIGHEST + 205;
 constexpr int ID_About = wxID_HIGHEST + 206;
 constexpr int ID_ToggleAutoSnapshot = wxID_HIGHEST + 207;
 constexpr int ID_ToggleHistoryVisible = wxID_HIGHEST + 208;
+constexpr int ID_AddAnnotation = wxID_HIGHEST + 209;
+constexpr int ID_ManageAnnotations = wxID_HIGHEST + 210;
 constexpr int kFsDebounceTimerId = wxID_HIGHEST + 300;
 constexpr int kFsDebounceMs = 300;
 
@@ -205,6 +207,8 @@ MainFrame::MainFrame()
     Bind(wxEVT_MENU, &MainFrame::OnSplitMode, this, ID_ModeSplit);
     Bind(wxEVT_MENU, &MainFrame::OnToggleAutoSnapshot, this, ID_ToggleAutoSnapshot);
     Bind(wxEVT_MENU, &MainFrame::OnToggleHistoryVisible, this, ID_ToggleHistoryVisible);
+    Bind(wxEVT_MENU, &MainFrame::OnAddAnnotation, this, ID_AddAnnotation);
+    Bind(wxEVT_MENU, &MainFrame::OnManageAnnotations, this, ID_ManageAnnotations);
     Bind(wxEVT_MENU, &MainFrame::OnAbout, this, ID_About);
     Bind(wxEVT_MENU, &MainFrame::OnAbout, this, wxID_ABOUT);
     Bind(wxEVT_CLOSE_WINDOW, &MainFrame::OnCloseWindow, this);
@@ -249,6 +253,11 @@ void MainFrame::BuildMenu()
     viewMenu->AppendRadioItem(ID_ModeSplit, wxString::FromUTF8("分栏模式\tCtrl+3"));
     viewMenu->Check(ID_ModePreview, true);
     menuBar->Append(viewMenu, wxString::FromUTF8("视图"));
+
+    auto* annotationMenu = new wxMenu();
+    annotationMenu->Append(ID_AddAnnotation, wxString::FromUTF8("添加标注…\tCtrl+Shift+A"));
+    annotationMenu->Append(ID_ManageAnnotations, wxString::FromUTF8("查看标注…"));
+    menuBar->Append(annotationMenu, wxString::FromUTF8("标注"));
 
     auto* versionMenu = new wxMenu();
     versionMenu->AppendCheckItem(ID_ToggleAutoSnapshot, wxString::FromUTF8("保存时自动快照"));
@@ -540,6 +549,12 @@ void MainFrame::UpdateMenuStates()
         item->Enable(hasDocument);
     }
     if (wxMenuItem* item = menuBar->FindItem(ID_CloseDocument)) {
+        item->Enable(hasDocument);
+    }
+    if (wxMenuItem* item = menuBar->FindItem(ID_AddAnnotation)) {
+        item->Enable(hasDocument && m_reader->GetMode() != ReaderMode::Source);
+    }
+    if (wxMenuItem* item = menuBar->FindItem(ID_ManageAnnotations)) {
         item->Enable(hasDocument);
     }
     if (wxMenuItem* item = menuBar->FindItem(ID_RefreshFolder)) {
@@ -858,6 +873,16 @@ void MainFrame::OnToggleHistoryVisible(wxCommandEvent&)
     ApplyHistoryVisibility(visible);
     WriteConfig(false);
     UpdateMenuStates();
+}
+
+void MainFrame::OnAddAnnotation(wxCommandEvent&)
+{
+    m_reader->AddAnnotationFromSelection();
+}
+
+void MainFrame::OnManageAnnotations(wxCommandEvent&)
+{
+    m_reader->ShowAnnotationsDialog();
 }
 
 void MainFrame::OnAbout(wxCommandEvent&)
